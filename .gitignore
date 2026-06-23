@@ -41,4 +41,8 @@ out/
 *.tfstate.*
 .terraform/
 
-ecommerce-plan.docx
+ecommerce-plan.pdf
+
+# Antigravity/Omo and Codegraph metadata
+.omo/
+.codegraph/
