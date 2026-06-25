@@ -1,0 +1,294 @@
+version: '3.8'
+
+networks:
+  app-network:
+    driver: bridge
+  monitoring-network:
+    driver: bridge
+
+volumes:
+  sqlserver_data:
+  redis_data:
+  es_data:
+  rabbitmq_data:
+  minio_data:
+  prometheus_data:
+  grafana_data:
+
+services:
+
+  # ── API Gateway ──
+  api-gateway:
+    container_name: api-gateway
+    build:
+      context: ./src/ApiGateway
+      dockerfile: Dockerfile
+    ports:
+      - "${PORT}:${PORT}"
+    environment:
+      - NODE_ENV=${NODE_ENV}
+      - PORT=${PORT}
+      - CORS_ORIGINS=${CORS_ORIGINS}
+    networks:
+      - app-network
+    depends_on:
+      - auth-service
+      - product-service
+
+  # ── ASP.NET Core Services ──
+  auth-service:
+    build:
+      context: ./src/Services/AuthService
+      dockerfile: Dockerfile
+    container_name: auth-service
+    ports:
+      - "5001:5001"
+    environment:
+      - ASPNETCORE_ENVIRONMENT=Development
+      - ASPNETCORE_URLS=http://+:5001
+      - ConnectionStrings__DefaultConnection=Server=sqlserver;Database=${SQL_SERVER_DATABASE};User Id=sa;Password=${SQL_SERVER_SA_PASSWORD};TrustServerCertificate=True;
+      - JWT_SECRET=${JWT_SECRET}
+      - JWT_ISSUER=${JWT_ISSUER}
+      - JWT_AUDIENCE=${JWT_AUDIENCE}
+    labels:
+      prometheus-job: "auth-service"
+      prometheus-port: "5001"
+      prometheus-path: "/metrics"
+    networks:
+      - app-network
+      - monitoring-network
+    depends_on:
+      - sqlserver
+      - redis
+
+  user-service:
+    build: ./src/Services/UserService
+    container_name: user-service
+    ports:
+      - "5002:5002"
+    environment:
+      - ASPNETCORE_ENVIRONMENT=Development
+      - ASPNETCORE_URLS=http://+:5002
+    labels:
+      prometheus-job: "user-service"
+      prometheus-port: "5002"
+    networks:
+      - app-network
+      - monitoring-network
+    depends_on:
+      - sqlserver
+
+  product-service:
+    build: ./src/Services/ProductService
+    container_name: product-service
+    ports:
+      - "5003:5003"
+    environment:
+      - ASPNETCORE_ENVIRONMENT=Development
+      - ASPNETCORE_URLS=http://+:5003
+      - ES_URL=${ES_URL}
+    labels:
+      prometheus-job: "product-service"
+      prometheus-port: "5003"
+    networks:
+      - app-network
+      - monitoring-network
+    depends_on:
+      - elasticsearch
+
+  order-service:
+    build: ./src/Services/OrderService
+    container_name: order-service
+    ports:
+      - "5004:5004"
+    environment:
+      - ASPNETCORE_ENVIRONMENT=Development
+      - ASPNETCORE_URLS=http://+:5004
+      - RABBITMQ_URL=${RABBITMQ_URL}
+    labels:
+      prometheus-job: "order-service"
+      prometheus-port: "5004"
+    networks:
+      - app-network
+      - monitoring-network
+    depends_on:
+      - rabbitmq
+
+  payment-service:
+    build: ./src/Services/PaymentService
+    container_name: payment-service
+    ports:
+      - "5005:5005"
+    environment:
+      - ASPNETCORE_ENVIRONMENT=Development
+      - ASPNETCORE_URLS=http://+:5005
+      - STRIPE_SECRET_KEY=${STRIPE_SECRET_KEY}
+    labels:
+      prometheus-job: "payment-service"
+      prometheus-port: "5005"
+    networks:
+      - app-network
+      - monitoring-network
+
+  # ── Node.js Service (Cart) ──
+  cart-service:
+    build: ./src/Services/CartService
+    container_name: cart-service
+    ports:
+      - "5006:5006"
+    environment:
+      - NODE_ENV=${NODE_ENV}
+      - PORT=5006
+      - REDIS_URL=${REDIS_URL}
+    labels:
+      prometheus-job: "cart-service"
+      prometheus-port: "5006"
+    networks:
+      - app-network
+      - monitoring-network
+    depends_on:
+      - redis
+
+  notification-service:
+    build: ./src/Services/NotificationService
+    container_name: notification-service
+    environment:
+      - RABBITMQ_URL=${RABBITMQ_URL}
+      - SMTP_HOST=${SMTP_HOST}
+      - SMTP_PORT=${SMTP_PORT}
+      - SMTP_USER=${SMTP_USER}
+      - SMTP_PASS=${SMTP_PASS}
+    networks:
+      - app-network
+    depends_on:
+      - rabbitmq
+
+  search-service:
+    build: ./src/Services/SearchService
+    container_name: search-service
+    ports:
+      - "5007:5007"
+    environment:
+      - ASPNETCORE_ENVIRONMENT=Development
+      - ASPNETCORE_URLS=http://+:5007
+      - ES_URL=${ES_URL}
+    labels:
+      prometheus-job: "search-service"
+      prometheus-port: "5007"
+    networks:
+      - app-network
+      - monitoring-network
+    depends_on:
+      - elasticsearch
+
+  media-service:
+    build: ./src/Services/MediaService
+    container_name: media-service
+    ports:
+      - "5008:5008"
+    environment:
+      - ASPNETCORE_ENVIRONMENT=Development
+      - ASPNETCORE_URLS=http://+:5008
+      - MINIO_ENDPOINT=${MINIO_ENDPOINT}
+      - MINIO_ROOT_USER=${MINIO_ROOT_USER}
+      - MINIO_ROOT_PASSWORD=${MINIO_ROOT_PASSWORD}
+    labels:
+      prometheus-job: "media-service"
+      prometheus-port: "5008"
+    networks:
+      - app-network
+      - monitoring-network
+    depends_on:
+      - minio
+
+  # ── Infrastructure ──
+  sqlserver:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    container_name: sqlserver
+    ports:
+      - "1433:1433"
+    environment:
+      - ACCEPT_EULA=Y
+      - MSSQL_SA_PASSWORD=${SQL_SERVER_SA_PASSWORD}
+    volumes:
+      - sqlserver_data:/var/opt/mssql
+    networks:
+      - app-network
+
+  redis:
+    image: redis:7-alpine
+    container_name: redis
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    networks:
+      - app-network
+
+  elasticsearch:
+    image: docker.elastic.co/elasticsearch/elasticsearch:8.11.1
+    container_name: elasticsearch
+    ports:
+      - "9200:9200"
+    environment:
+      - discovery.type=single-node
+      - xpack.security.enabled=false
+    volumes:
+      - es_data:/usr/share/elasticsearch/data
+    networks:
+      - app-network
+
+  rabbitmq:
+    image: rabbitmq:3-management-alpine
+    container_name: rabbitmq
+    ports:
+      - "5672:5672"
+      - "15672:15672" # Management UI
+    volumes:
+      - rabbitmq_data:/var/lib/rabbitmq
+    networks:
+      - app-network
+
+  minio:
+    image: minio/minio:latest
+    container_name: minio
+    ports:
+      - "9000:9000"     # API Endpoint
+      - "9001:9001"     # Web Console
+    environment:
+      - MINIO_ROOT_USER=${MINIO_ROOT_USER}
+      - MINIO_ROOT_PASSWORD=${MINIO_ROOT_PASSWORD}
+    volumes:
+      - minio_data:/data
+    command: server /data --console-address ":9001"
+    networks:
+      - app-network
+
+  # ── Monitoring Stack ──
+  prometheus:
+    image: prom/prometheus:latest
+    container_name: prometheus
+    ports:
+      - "${PROMETHEUS_PORT}:9090"
+    volumes:
+      - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus_data:/prometheus
+    networks:
+      - monitoring-network
+    depends_on:
+      - auth-service
+
+  grafana:
+    image: grafana/grafana:latest
+    container_name: grafana
+    ports:
+      - "${GRAFANA_PORT}:3000"
+    environment:
+      - GF_SECURITY_ADMIN_USER=${GRAFANA_ADMIN_USER}
+      - GF_SECURITY_ADMIN_PASSWORD=${GRAFANA_ADMIN_PASSWORD}
+    volumes:
+      - grafana_data:/var/lib/grafana
+    networks:
+      - monitoring-network
+    depends_on:
+      - prometheus
