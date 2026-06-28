@@ -68,7 +68,11 @@ services:
       - "5002:5002"
     environment:
       - ASPNETCORE_ENVIRONMENT=Development
+      - ConnectionStrings__DefaultConnection=Server=sqlserver;Database=${SQL_SERVER_DATABASE};User Id=sa;Password=${SQL_SERVER_SA_PASSWORD};TrustServerCertificate=True;
       - ASPNETCORE_URLS=http://+:5002
+      - JWT_SECRET=${JWT_SECRET}
+      - JWT_ISSUER=${JWT_ISSUER}
+      - JWT_AUDIENCE=${JWT_AUDIENCE}
     labels:
       prometheus-job: "user-service"
       prometheus-port: "5002"
@@ -105,6 +109,10 @@ services:
       - ASPNETCORE_ENVIRONMENT=Development
       - ASPNETCORE_URLS=http://+:5004
       - RABBITMQ_URL=${RABBITMQ_URL}
+      - ConnectionStrings__DefaultConnection=Server=sqlserver;Database=${SQL_SERVER_DATABASE};User Id=sa;Password=${SQL_SERVER_SA_PASSWORD};TrustServerCertificate=True;
+      - JWT_SECRET=${JWT_SECRET}
+      - JWT_ISSUER=${JWT_ISSUER}
+      - JWT_AUDIENCE=${JWT_AUDIENCE}
     labels:
       prometheus-job: "order-service"
       prometheus-port: "5004"
@@ -113,6 +121,7 @@ services:
       - monitoring-network
     depends_on:
       - rabbitmq
+      - sqlserver
 
   payment-service:
     build: ./src/Services/PaymentService
@@ -123,12 +132,19 @@ services:
       - ASPNETCORE_ENVIRONMENT=Development
       - ASPNETCORE_URLS=http://+:5005
       - STRIPE_SECRET_KEY=${STRIPE_SECRET_KEY}
+      - STRIPE_WEBHOOK_SECRET=${STRIPE_WEBHOOK_SECRET}
+      - ConnectionStrings__DefaultConnection=Server=sqlserver;Database=${SQL_SERVER_DATABASE};User Id=sa;Password=${SQL_SERVER_SA_PASSWORD};TrustServerCertificate=True;
+      - JWT_SECRET=${JWT_SECRET}
+      - JWT_ISSUER=${JWT_ISSUER}
+      - JWT_AUDIENCE=${JWT_AUDIENCE}
     labels:
       prometheus-job: "payment-service"
       prometheus-port: "5005"
     networks:
       - app-network
       - monitoring-network
+    depends_on:
+      - sqlserver
 
   # ── Node.js Service (Cart) ──
   cart-service:
@@ -264,31 +280,3 @@ services:
     networks:
       - app-network
 
-  # ── Monitoring Stack ──
-  prometheus:
-    image: prom/prometheus:latest
-    container_name: prometheus
-    ports:
-      - "${PROMETHEUS_PORT}:9090"
-    volumes:
-      - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
-      - prometheus_data:/prometheus
-    networks:
-      - monitoring-network
-    depends_on:
-      - auth-service
-
-  grafana:
-    image: grafana/grafana:latest
-    container_name: grafana
-    ports:
-      - "${GRAFANA_PORT}:3000"
-    environment:
-      - GF_SECURITY_ADMIN_USER=${GRAFANA_ADMIN_USER}
-      - GF_SECURITY_ADMIN_PASSWORD=${GRAFANA_ADMIN_PASSWORD}
-    volumes:
-      - grafana_data:/var/lib/grafana
-    networks:
-      - monitoring-network
-    depends_on:
-      - prometheus

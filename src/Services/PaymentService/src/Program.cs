@@ -1,3 +1,8 @@
+using Microsoft.EntityFrameworkCore;
+using RabbitMQ.Client;
+using Stripe;
+using PaymentService.Api;
+
 var builder = WebApplication.CreateBuilder(args);
 
 builder.Services.AddControllers();
