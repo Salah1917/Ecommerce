@@ -14,7 +14,7 @@ services:
       - ./monitoring/prometheus/alert-rules.yml:/etc/prometheus/alert-rules.yml
       - prometheus-data:/prometheus
     networks:
-      - ecommerce-net
+      - monitoring-network
 
   grafana:
     image: grafana/grafana:11.1.0
@@ -31,4 +31,8 @@ services:
     depends_on:
       - prometheus
     networks:
-      - ecommerce-net
+      - monitoring-network
+
+networks:
+  monitoring-network:
+    name: monitoring-network
