@@ -30,7 +30,7 @@ services:
       - PORT=${PORT}
       - CORS_ORIGINS=${CORS_ORIGINS}
     networks:
-      - app-network
+      - monitoring-network
     depends_on:
       - auth-service
       - product-service
@@ -252,7 +252,7 @@ services:
     volumes:
       - es_data:/usr/share/elasticsearch/data
     networks:
-      - app-network
+      - monitoring-network
 
   rabbitmq:
     image: rabbitmq:3-management-alpine

@@ -1,0 +1,38 @@
+groups:
+  - name: "ecommerce-alerts"
+    rules:
+      - alert: "service-down"
+        expr: up == 0
+        for: 30s
+        labels:
+          severity: critical
+        annotations:
+          summary: "Service {{ $labels.service }} is down"
+          description: "Service {{ $labels.service }} is not responding"
+
+  - alert: HighErrorRate
+    expr: sum(rate(http_requests_total{status=~"5.."}[5m])) by (service) / sum(rate(http_requests_total[5m])) by (service) * 100 > 5
+    for: 2m
+    labels:
+      severity: warning
+    annotations:
+      summary: "High error rate on {{ $labels.service }}"
+      description: "High error rate on {{ $labels.service }} ({{ $value }}%)"
+
+  - alert: HighLatency
+    expr: histogram_quantile(0.95, rate(http_request_duration_seconds_bucket[5m])) by (service) > 0.5
+    for: 2m
+    labels:
+      severity: warning
+    annotations:
+      summary: "High latency on {{ $labels.service }}"
+      description: "High latency on {{ $labels.service }} ({{ $value }}s)"
+
+  - alert: QueueDepthHigh
+    expr: rabbitmq_queue_messages > 100
+    for: 2m
+    labels:
+      severity: warning
+    annotations:
+      summary: "Queue depth high on {{ $labels.queue }}"
+      description: "Queue depth high on {{ $labels.queue }} ({{ $value }})"
