@@ -1,0 +1,77 @@
+name: CD (Continuous Deployment)
+
+on:
+  workflow_run:
+    workflows: ["CI (Continuous Integration)"]
+    types:
+      - completed
+    branches:
+      - main
+
+env:
+  REGISTRY: ghcr.io
+  IMAGE_TAG: ${{ github.sha }}
+
+jobs:
+  cd:
+    # Only execute if the target CI workflow actually passed
+    if: ${{ github.event.workflow_run.conclusion == 'success' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # Ensure we fetch the exact commit that triggered the original CI run
+          ref: ${{ github.event.workflow_run.head_sha }}
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build & Push all Docker images
+        run: |
+          # Convert repository name to lowercase for Docker tag compatibility
+          repo_lower=$(echo "${{ github.repository }}" | tr '[:upper:]' '[:lower:]')
+
+          # Map kebab-case service names to actual directory names
+          declare -A folder_map=(
+            ["api-gateway"]="ApiGateway"
+            ["auth-service"]="Services/AuthService"
+            ["user-service"]="Services/UserService"
+            ["product-service"]="Services/ProductService"
+            ["order-service"]="Services/OrderService"
+            ["payment-service"]="Services/PaymentService"
+            ["cart-service"]="Services/CartService"
+            ["notification-service"]="Services/NotificationService"
+            ["search-service"]="Services/SearchService"
+            ["media-service"]="Services/MediaService"
+          )
+
+          for service in "${!folder_map[@]}"; do
+            folder="${folder_map[$service]}"
+            context="src/${folder}"
+
+            if [ ! -d "${context}" ]; then
+              echo "Skipping ${service}: directory ${context} not found"
+              continue
+            fi
+
+            image="${{ env.REGISTRY }}/${repo_lower}/${service}:${{ env.IMAGE_TAG }}"
+            docker build -t "${image}" -t "${{ env.REGISTRY }}/${repo_lower}/${service}:latest" "${context}"
+            docker push "${image}"
+            docker push "${{ env.REGISTRY }}/${repo_lower}/${service}:latest"
+          done
+
+      - name: Deploy to production
+        run: |
+          mkdir -p ~/.ssh
+          echo "${{ secrets.SSH_PRIVATE_KEY }}" > ~/.ssh/id_rsa
+          chmod 600 ~/.ssh/id_rsa
+          ssh -o StrictHostKeyChecking=no ${{ secrets.SSH_USER }}@${{ secrets.SSH_HOST }} "
+            cd /opt/ecommerce &&
+            git pull origin main &&
+            docker compose -f docker-compose.yml -f docker-compose.prod.yml down &&
+            docker compose -f docker-compose.yml -f docker-compose.prod.yml -f docker-compose.monitoring.yml up -d
+          "

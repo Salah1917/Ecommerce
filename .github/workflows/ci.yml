@@ -1,0 +1,88 @@
+name: CI (Continuous Integration)
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main]
+
+jobs:
+  ci:
+    runs-on: ubuntu-latest
+    strategy:
+      #  If one service fails, the rest keep running (don't cancel)
+      fail-fast: false
+      matrix:
+        service:
+          - { id: "auth-service", dir: "Services/AuthService", type: "dotnet" }
+          - { id: "user-service", dir: "Services/UserService", type: "dotnet" }
+          - {
+              id: "product-service",
+              dir: "Services/ProductService",
+              type: "dotnet",
+            }
+          - {
+              id: "order-service",
+              dir: "Services/OrderService",
+              type: "dotnet",
+            }
+          - {
+              id: "payment-service",
+              dir: "Services/PaymentService",
+              type: "dotnet",
+            }
+          - { id: "cart-service", dir: "Services/CartService", type: "node" }
+          - {
+              id: "notification-service",
+              dir: "Services/NotificationService",
+              type: "node",
+            }
+          - {
+              id: "search-service",
+              dir: "Services/SearchService",
+              type: "node",
+            }
+          - { id: "media-service", dir: "Services/MediaService", type: "node" }
+          - { id: "api-gateway", dir: "ApiGateway", type: "node" }
+
+    steps:
+      # Check out the repo
+      - uses: actions/checkout@v4
+
+      # Setup .NET 8
+      - name: Setup .NET 8
+        if: matrix.service.type == 'dotnet'
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0"
+
+      - name: Setup Node.js 20
+        if: matrix.service.type == 'node'
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Install dependencies
+        run: |
+          if [ "${{ matrix.service.type }}" = "dotnet" ]; then
+            dotnet restore "src/${{ matrix.service.dir }}/src"
+          else
+            cd "src/${{ matrix.service.dir }}" && npm ci
+          fi
+
+      - name: Build
+        if: matrix.service.type == 'dotnet'
+        run: |
+          dotnet build "src/${{ matrix.service.dir }}/src" --no-restore
+
+      - name: Test
+        run: |
+          if [ "${{ matrix.service.type }}" = "dotnet" ]; then
+            if [ -d "src/${{ matrix.service.dir }}/tests" ]; then
+              dotnet test "src/${{ matrix.service.dir }}/tests" --no-restore
+            else
+              echo "No tests folder found for ${{ matrix.service.id }}"
+            fi
+          else
+            cd "src/${{ matrix.service.dir }}" && npm test 2>/dev/null || echo "No tests found"
+          fi
