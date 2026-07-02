@@ -8,6 +8,7 @@
   },
   "dependencies": {
     "amqplib": "^0.10.3",
-    "nodemailer": "^6.9.8"
+    "nodemailer": "^6.9.8",
+    "prom-client": "^15.0.0"
   }
 }

@@ -16,7 +16,8 @@
     "express-rate-limit": "^7.1.5",
     "uuid": "^9.0.0",
     "morgan": "^1.10.0",
-    "cors": "^2.8.5"
+    "cors": "^2.8.5",
+    "prom-client": "^15.0.0"
   },
   "devDependencies": {
     "eslint": "^8.56.0"
