@@ -15,44 +15,45 @@ scrape_configs:
           service: "api-gateway"
   - job_name: "auth-service"
     static_configs:
-      - targets: ["auth-service:5001"]
+      - targets: ["auth-service:80"]
         labels:
           service: "auth-service"
   - job_name: "user-service"
     static_configs:
-      - targets: ["user-service:5002"]
+      - targets: ["user-service:80"]
         labels:
           service: "user-service"
   - job_name: "product-service"
     static_configs:
-      - targets: ["product-service:5003"]
+      - targets: ["product-service:80"]
         labels:
           service: "product-service"
   - job_name: "cart-service"
     static_configs:
-      - targets: ["cart-service:5006"]
+      - targets: ["cart-service:3000"]
         labels:
           service: "cart-service"
   - job_name: "order-service"
     static_configs:
-      - targets: ["order-service:5004"]
+      - targets: ["order-service:80"]
         labels:
           service: "order-service"
   - job_name: "payment-service"
     static_configs:
-      - targets: ["payment-service:5005"]
+      - targets: ["payment-service:80"]
         labels:
           service: "payment-service"
   - job_name: "search-service"
     static_configs:
-      - targets: ["search-service:5007"]
+      - targets: ["search-service:3000"]
         labels:
           service: "search-service"
   - job_name: "media-service"
     static_configs:
-      - targets: ["media-service:5008"]
+      - targets: ["media-service:3000"]
         labels:
           service: "media-service"
+
   - job_name: "elasticsearch"
     static_configs:
       - targets: ["elasticsearch:9200"]
