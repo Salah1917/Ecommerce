@@ -73,8 +73,7 @@ jobs:
       - name: Build
         if: matrix.service.type == 'dotnet'
         run: |
-          dotnet build "src/${{ matrix.service.dir }}/src" --no-restore
-
+          dotnet build "src/${{ matrix.service.dir }}/src/*.csproj" --no-restore
       - name: Test
         run: |
           if [ "${{ matrix.service.type }}" = "dotnet" ]; then
