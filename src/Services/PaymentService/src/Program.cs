@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using RabbitMQ.Client;
 using Stripe;
+using Prometheus;
 using PaymentService.Api;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -26,5 +27,7 @@ if (app.Environment.IsDevelopment())
 }
 
 app.MapControllers();
+app.UseHttpMetrics();
+app.MapMetrics();
 
 app.Run();

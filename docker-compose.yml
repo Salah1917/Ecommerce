@@ -3,7 +3,7 @@ version: '3.8'
 networks:
   app-network:
     driver: bridge
-  monitoring-network:
+  ecommerce-net:
     driver: bridge
 
 volumes:
@@ -30,7 +30,7 @@ services:
       - PORT=${PORT}
       - CORS_ORIGINS=${CORS_ORIGINS}
     networks:
-      - monitoring-network
+      - ecommerce-net
     depends_on:
       - auth-service
       - product-service
@@ -56,7 +56,7 @@ services:
       prometheus-path: "/metrics"
     networks:
       - app-network
-      - monitoring-network
+      - ecommerce-net
     depends_on:
       - sqlserver
       - redis
@@ -78,7 +78,7 @@ services:
       prometheus-port: "5002"
     networks:
       - app-network
-      - monitoring-network
+      - ecommerce-net
     depends_on:
       - sqlserver
 
@@ -96,7 +96,7 @@ services:
       prometheus-port: "5003"
     networks:
       - app-network
-      - monitoring-network
+      - ecommerce-net
     depends_on:
       - elasticsearch
 
@@ -118,7 +118,7 @@ services:
       prometheus-port: "5004"
     networks:
       - app-network
-      - monitoring-network
+      - ecommerce-net
     depends_on:
       - rabbitmq
       - sqlserver
@@ -142,7 +142,7 @@ services:
       prometheus-port: "5005"
     networks:
       - app-network
-      - monitoring-network
+      - ecommerce-net
     depends_on:
       - sqlserver
 
@@ -161,7 +161,7 @@ services:
       prometheus-port: "5006"
     networks:
       - app-network
-      - monitoring-network
+      - ecommerce-net
     depends_on:
       - redis
 
@@ -193,9 +193,11 @@ services:
       prometheus-port: "5007"
     networks:
       - app-network
-      - monitoring-network
+      - ecommerce-net
     depends_on:
       - elasticsearch
+    volumes:
+      - ./scripts/seed.js:/app/scripts/seed.js
 
   media-service:
     build: ./src/Services/MediaService
@@ -213,7 +215,7 @@ services:
       prometheus-port: "5008"
     networks:
       - app-network
-      - monitoring-network
+      - ecommerce-net
     depends_on:
       - minio
 
@@ -222,11 +224,12 @@ services:
     image: mcr.microsoft.com/mssql/server:2022-latest
     container_name: sqlserver
     ports:
-      - "1433:1433"
+      - "1434:1433"
     environment:
       - ACCEPT_EULA=Y
       - MSSQL_SA_PASSWORD=${SQL_SERVER_SA_PASSWORD}
     volumes:
+      - ./scripts/seed.sql:/scripts/seed.sql
       - sqlserver_data:/var/opt/mssql
     networks:
       - app-network
@@ -252,7 +255,7 @@ services:
     volumes:
       - es_data:/usr/share/elasticsearch/data
     networks:
-      - monitoring-network
+      - ecommerce-net
 
   rabbitmq:
     image: rabbitmq:3-management-alpine

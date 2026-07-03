@@ -1,5 +1,22 @@
 const amqp = require('amqplib');
 const { sendEmail } = require('./services/emailService');
+const express = require('express');
+
+const promClient = require('prom-client');
+promClient.collectDefaultMetrics({ timeout: 5000 });
+
+const httpRequestDuration = new promClient.Histogram({
+  name: 'http_requests_duration_seconds',
+  help: 'Duration of HTTP requests in seconds',
+  labelNames: ['method', 'route', 'status'],
+  buckets: [0.01, 0.05, 0.1, 0.5, 1, 2, 5]
+});
+
+const httpRequestsTotal = new promClient.Counter({
+  name: 'http_requests_total',
+  help: 'Total number of HTTP requests',
+  labelNames: ['method', 'route', 'status']
+});
 
 async function start() {
   const conn = await amqp.connect(process.env.RABBITMQ_URL);
@@ -57,3 +74,11 @@ async function start() {
 }
 
 start().catch(console.error);
+
+const metricsApp = express();
+metricsApp.get('/metrics', async (req, res) => {
+  res.set('Content-Type', promClient.register.contentType);
+  res.end(await promClient.register.metrics());
+});
+const METRICS_PORT = process.env.METRICS_PORT || 9468;
+metricsApp.listen(METRICS_PORT, () => console.log(`Metrics server running on port ${METRICS_PORT}`));

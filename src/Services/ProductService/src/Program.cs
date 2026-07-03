@@ -5,6 +5,7 @@ using Microsoft.IdentityModel.Tokens;
 using RabbitMQ.Client;
 using StackExchange.Redis;
 using ProductService.Api;
+using Prometheus;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -39,6 +40,8 @@ builder.Services.AddSingleton<IConnectionFactory>(
 
 var app = builder.Build();
 
+app.UseHttpMetrics();
+
 if (app.Environment.IsDevelopment())
 {
     app.UseSwagger();
@@ -48,5 +51,6 @@ if (app.Environment.IsDevelopment())
 app.UseAuthentication();
 app.UseAuthorization();
 app.MapControllers();
+app.MapMetrics();
 
 app.Run();
