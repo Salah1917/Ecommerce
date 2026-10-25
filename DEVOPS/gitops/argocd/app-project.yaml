@@ -1,0 +1,34 @@
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: ecommerce
+  namespace: argocd
+spec:
+  description: E-Commerce platform — all microservices
+  sourceRepos:
+    - '*'
+  destinations:
+    - namespace: ecommerce-dev
+      server: https://kubernetes.default.svc
+    - namespace: ecommerce-staging
+      server: https://kubernetes.default.svc
+    - namespace: ecommerce-prod
+      server: https://kubernetes.default.svc
+  clusterResourceWhitelist: []
+  namespaceResourceWhitelist:
+    - kind: '*'
+      group: '*'
+  roles:
+    - name: admin
+      description: Full access to the project
+      policies:
+        - p, ecommerce:admin, applications, *, ecommerce/*, allow
+        - p, ecommerce:admin, applications, get, ecommerce/*, allow
+        - p, ecommerce:admin, applications, sync, ecommerce/*, allow
+        - p, ecommerce:admin, applications, rollback, ecommerce/*, allow
+        - p, ecommerce:admin, logs, get, ecommerce/*, allow
+    - name: viewer
+      description: Read-only access
+      policies:
+        - p, ecommerce:viewer, applications, get, ecommerce/*, allow
+        - p, ecommerce:viewer, logs, get, ecommerce/*, allow

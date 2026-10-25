@@ -1,0 +1,72 @@
+# Prometheus scrape config — extended from the original monitoring/prometheus.yml
+# Scrape all microservices + infrastructure
+
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+scrape_configs:
+  # API Gateway (Node.js)
+  - job_name: api-gateway
+    static_configs:
+      - targets: ["api-gateway:3000"]
+    metrics_path: /metrics
+    scrape_interval: 5s
+
+  # ASP.NET services
+  - job_name: aspnet-services
+    static_configs:
+      - targets:
+          - auth-service:80
+          - user-service:80
+          - product-service:80
+          - order-service:80
+          - payment-service:80
+          - search-service:80
+          - media-service:80
+          - notification-service:80
+    metrics_path: /metrics
+    scrape_interval: 5s
+
+  # Node.js services
+  - job_name: node-services
+    static_configs:
+      - targets:
+          - cart-service:3000
+    metrics_path: /metrics
+    scrape_interval: 5s
+
+  # Infrastructure
+  - job_name: prometheus
+    static_configs:
+      - targets: ["prometheus:9090"]
+
+  - job_name: rabbitmq
+    static_configs:
+      - targets: ["rabbitmq:15672"]
+    metrics_path: /metrics
+
+  - job_name: redis
+    static_configs:
+      - targets: ["redis:6379"]
+    metrics_path: /metrics
+
+  - job_name: elasticsearch
+    static_configs:
+      - targets: ["elasticsearch:9200"]
+    metrics_path: /metrics
+
+  - job_name: kubernetes-api
+    kubernetes_service_discovery:
+      - any
+    metrics_path: /metrics
+
+  # Loki — push endpoint for logs
+  - job_name: loki
+    static_configs:
+      - targets: ["loki:3100"]
+    metrics_path: /metrics
+
+# Alert rules loaded from alert-rules.yml
+rule_files:
+  - alert-rules.yml

@@ -1,0 +1,178 @@
+# Monitoring stack — Prometheus + Grafana + Loki + Jaeger + Alertmanager
+# Usage: docker compose -f docker-compose.yml -f docker-compose.monitoring.yml up -d
+#
+# This replaces the original monitoring config and adds:
+#   - Loki (centralized logs) — replaces the phantom "ELK stack" mention
+#   - Jaeger (distributed tracing) — completes the OpenTelemetry story
+#   - Alertmanager (alert routing + notification)
+
+services:
+  prometheus:
+    image: prom/prometheus:latest
+    container_name: prometheus
+    restart: unless-stopped
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./monitoring/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./monitoring/prometheus/alert-rules.yml:/etc/prometheus/alert-rules.yml:ro
+      - prometheus-data:/data
+    command:
+      - "--web.enable-lifecycle"
+      - "--storage.tsdb.path=/data"
+      - "--storage.tsdb.retention.time=30d"
+      - "--config.file=/etc/prometheus/prometheus.yml"
+    networks:
+      - monitoring
+
+  alertmanager:
+    image: prom/alertmanager:latest
+    container_name: alertmanager
+    restart: unless-stopped
+    ports:
+      - "9093:9093"
+    volumes:
+      - ./monitoring/prometheus/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+      - alertmanager-data:/data
+    command:
+      - "--config.file=/etc/alertmanager/alertmanager.yml"
+      - "--storage.path=/data"
+    networks:
+      - monitoring
+
+  grafana:
+    image: grafana/grafana:latest
+    container_name: grafana
+    restart: unless-stopped
+    ports:
+      - "3001:3000"
+    environment:
+      - GF_SECURITY_ADMIN_USER=admin
+      - GF_SECURITY_ADMIN_PASSWORD=admin
+      - GF_USERS_ALLOW_SIGN_UP=false
+      - GF_DATASOURCES_PROMETHEUS_URL=http://prometheus:9090
+      - GF_DATASOURCES_LOKI_URL=http://loki:3100
+      - GF_DATASOURCES_JAEGER_URL=http://jaeger-query:16686
+    volumes:
+      - ./monitoring/grafana/datasources:/etc/grafana/provisioning/datasources:ro
+      - grafana-data:/var/lib/grafana
+    depends_on:
+      - prometheus
+      - loki
+      - jaeger-query
+    networks:
+      - monitoring
+
+  loki:
+    image: grafana/loki:latest
+    container_name: loki
+    restart: unless-stopped
+    ports:
+      - "3100:3100"
+    volumes:
+      - ./monitoring/loki/loki.yml:/etc/loki/loki.yml:ro
+      - loki-data:/tmp/loki
+    command:
+      - "--config.file=/etc/loki/loki.yml"
+    networks:
+      - monitoring
+
+  promtail:
+    image: grafana/promtail:latest
+    container_name: promtail
+    restart: unless-stopped
+    volumes:
+      - ./monitoring/loki/promtail.yml:/etc/promtail/config.yml:ro
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - /var/log:/var/log:ro
+    command:
+      - "--config.file=/etc/promtail/config.yml"
+    depends_on:
+      - loki
+    networks:
+      - monitoring
+
+  jaeger-collector:
+    image: jaegertracing/jaeger-collector:1.55
+    container_name: jaeger-collector
+    restart: unless-stopped
+    environment:
+      - SPANSTORAGE_TYPE=badger
+      - BADGER_DIRECTORY=/data
+      - LOG_LEVEL=info
+      - COLLECTOR_OTLP_GRPC_PORT=14250
+      - COLLECTOR_OTLP_HTTP_PORT=14268
+    ports:
+      - "14250:14250"
+      - "14268:14268"
+    volumes:
+      - jaeger-data:/data
+    depends_on:
+      - jaeger-query
+    networks:
+      - monitoring
+
+  jaeger-query:
+    image: jaegertracing/jaeger-query:1.55
+    container_name: jaeger-query
+    restart: unless-stopped
+    environment:
+      - SPANSTORAGE_TYPE=badger
+      - BADGER_DIRECTORY=/data
+      - LOG_LEVEL=info
+      - COLLECTOR_OTLP_HTTP_PORT=14268
+    ports:
+      - "16686:16686"
+      - "16687:16687"
+    volumes:
+      - jaeger-query-data:/data
+    networks:
+      - monitoring
+
+  jaeger-agent:
+    image: jaegertracing/jaeger-agent:1.55
+    container_name: jaeger-agent
+    restart: unless-stopped
+    ports:
+      - "5775:5775/udp"
+      - "6831:6831/udp"
+      - "6832:6832/udp"
+      - "5778:5778"
+    environment:
+      - REPORTER_GRPC_HOST=jaeger-collector
+      - REPORTER_GRPC_PORT=14250
+    depends_on:
+      - jaeger-collector
+    networks:
+      - monitoring
+
+  rabbitmq:
+    image: rabbitmq:3-management
+    container_name: rabbitmq
+    restart: unless-stopped
+    ports:
+      - "5672:5672"
+      - "15672:15672"
+    environment:
+      - RABBITMQ_DEFAULT_USER=guest
+      - RABBITMQ_DEFAULT_PASS=guest
+    volumes:
+      - rabbitmq-data:/var/lib/rabbitmq
+    networks:
+      - monitoring
+
+volumes:
+  prometheus-data:
+  alertmanager-data:
+  grafana-data:
+  loki-data:
+  jaeger-data:
+  jaeger-query-data:
+  rabbitmq-data:
+
+networks:
+  monitoring:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 10.20.0.0/16

@@ -1,0 +1,32 @@
+# ArgoCD Notifications — get alerted when apps drift or fail
+# Install: kubectl apply -f gitops/argocd/notifications-config.yaml
+apiVersion: argoproj.io/v1alpha1
+kind: NotificationSubscription
+metadata:
+  name: ecommerce-subscriptions
+  namespace: argocd
+spec:
+  subscriptions:
+    - app: ecommerce-*
+      recipient: devops-team
+      events:
+        - app.healthDegraded
+        - app.sync.failed
+        - app.sync.succeeded
+        - app.deployed
+        - app.health.recovered
+
+templates:
+  - name: email
+    default: true
+    template: |
+      {{.app.metadata.name}} {{.event.name}}: {{.app.status.health.status}}
+  - name: slack
+    default: true
+    template: |
+      {{.app.metadata.name}} — {{.event.name}} — {{.app.status.health.status}}
+
+recipients:
+  - name: devops-team
+    template: email
+    resolver: slack

@@ -1,0 +1,45 @@
+---
+# Provision stateful VMs: Docker, SQL Server, Redis, etc.
+- name: Configure stateful infrastructure
+  hosts: stateful
+  become: yes
+  tasks:
+    - name: Install Docker
+      apt:
+        name: docker.io
+        state: present
+        update_cache: yes
+
+    - name: Add user to docker group
+      user:
+        name: "{{ ansible_user_id }}"
+        groups: docker
+        append: yes
+
+    - name: Install Docker Compose
+      get_url:
+        dest: /usr/local/bin/docker-compose
+        mode: "0755"
+        url: "https://github.com/docker/compose/releases/download/v2.24.0/docker-compose-linux-x86_64"
+
+    - name: Create data directories
+      file:
+        path: "{{ item }}"
+        state: directory
+        mode: "0755"
+      loop:
+        - /data/mysql
+        - /data/redis
+        - /data/elasticsearch
+        - /data/minio
+
+    - name: Deploy docker-compose.yml for stateful services
+      copy:
+        dest: /opt/docker-compose.yml
+        content: "{{ lookup('file', '../../docker-compose.stateful.yml') }}"
+
+    - name: Start stateful services
+      community.docker.docker_compose:
+        project_src: /opt
+        state: present
+        recreate: always

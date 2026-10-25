@@ -1,0 +1,21 @@
+# Copy this file to terraform.tfvars and fill in real values.
+# terraform.tfvars is gitignored — never commit real secrets.
+
+env                  = "dev"
+region               = "nyc1"
+project_name         = "ecommerce"
+do_token             = "your-digitalocean-token-here"
+ssh_public_key       = "your-ssh-key-name"
+cloudflare_api_token = "your-cloudflare-token-here"
+domain              = "example.com"
+
+# Secrets (set via GitHub Actions in prod, or locally here for dev)
+db_password          = "change-me"
+jwt_secret           = "change-me"
+stripe_secret_key    = "sk_test_change_me"
+stripe_webhook_secret = "whsec_change_me"
+
+# K8s sizing
+instance_size        = "s-1vcpu-1gb"
+k8s_node_count       = 3
+k8s_node_size        = "s-1vcpu-2gb"

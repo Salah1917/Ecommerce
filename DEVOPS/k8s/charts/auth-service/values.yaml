@@ -1,0 +1,141 @@
+# Default values for auth-service
+
+replicaCount: 2
+
+image:
+  repository: ghcr.io/yourorg/auth-service
+  tag: "1.0.0"
+  pullPolicy: IfNotPresent
+
+imagePullSecrets: []
+nameOverride: ""
+fullnameOverride: ""
+
+serviceAccount:
+  create: true
+  annotations: {}
+  name: ""
+
+podAnnotations: {}
+
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 1000
+  fsGroup: 2000
+
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop:
+      - ALL
+
+service:
+  type: ClusterIP
+  port: 80
+  targetPort: 80
+
+ingress:
+  enabled: false
+  className: ""
+  annotations: {}
+  hosts:
+    - host: auth.example.com
+      paths:
+        - path: /
+          pathType: Prefix
+  tls: []
+
+resources:
+  requests:
+    cpu: 200m
+    memory: 256Mi
+  limits:
+    cpu: 500m
+    memory: 512Mi
+
+autoscaling:
+  enabled: true
+  minReplicas: 2
+  maxReplicas: 10
+  targetCPUUtilizationPercentage: 70
+
+env:
+  - name: ASPNETCORE_ENVIRONMENT
+    value: "Production"
+  - name: ConnectionStrings__DefaultConnection
+    valueFrom:
+      secretKeyRef:
+        name: auth-secrets
+        key: db-connection-string
+  - name: JWT_SECRET
+    valueFrom:
+      secretKeyRef:
+        name: auth-secrets
+        key: jwt-secret
+
+configMap:
+  name: auth-config
+  data:
+    APP_NAME: "auth-service"
+    CACHE_TTL: "300"
+    RATE_LIMIT: "100"
+
+secret:
+  name: auth-secrets
+  data: {}
+
+networkPolicy:
+  enabled: true
+  ingress:
+    - from:
+      - podSelector:
+          matchLabels:
+            app: api-gateway
+      ports:
+      - protocol: TCP
+        port: 80
+  egress:
+    - to:
+      - namespaceSelector: {}
+      ports:
+      - protocol: TCP
+        port: 1433   # SQL Server
+      - protocol: TCP
+        port: 6379   # Redis
+      - protocol: TCP
+        port: 5672   # RabbitMQ
+
+livenessProbe:
+  httpGet:
+    path: /health
+    port: 80
+  initialDelaySeconds: 30
+  periodSeconds: 10
+
+readinessProbe:
+  httpGet:
+    path: /ready
+    port: 80
+  initialDelaySeconds: 5
+  periodSeconds: 5
+
+nodeSelector: {}
+tolerations: []
+affinity: {}
+
+# Pod Disruption Budget
+pdb:
+  minAvailable: 1
+
+# Optional: Argo Rollout (progressive delivery)
+rollout:
+  enabled: false
+  strategy:
+    canary:
+      steps:
+        - setWeight: 20
+        - pause: { minutes: 5 }
+        - setWeight: 40
+        - pause: { minutes: 5 }
+        - setWeight: 100

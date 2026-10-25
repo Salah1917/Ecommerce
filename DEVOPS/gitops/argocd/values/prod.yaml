@@ -1,0 +1,72 @@
+# Production environment — ArgoCD values
+# Manual sync ONLY. No auto-sync. Gated by analysis (success rate >= 99%).
+
+image:
+  tag: "latest"   # Overridden by CI: GitHub Actions sets the git SHA
+
+replicaCount: 3
+
+resources:
+  requests:
+    cpu: 500m
+    memory: 512Mi
+  limits:
+    cpu: 1000m
+    memory: 1Gi
+
+autoscaling:
+  enabled: true
+  minReplicas: 3
+  maxReplicas: 20
+  targetCPUUtilizationPercentage: 60
+
+ingress:
+  enabled: true
+  className: nginx
+  annotations:
+    cert-manager.io/cluster-issuer: letsencrypt-prod
+    nginx.ingress.kubernetes.io/rate-limit: "100"
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "3600"
+  hosts:
+    - host: auth.example.com
+      paths:
+        - path: /
+          pathType: Prefix
+  tls:
+    - secretName: auth-example-tls
+      hosts:
+        - auth.example.com
+
+env:
+  - name: ASPNETCORE_ENVIRONMENT
+    value: "Production"
+  - name: OTEL_EXPORTER_OTLP_ENDPOINT
+    value: "http://otel-collector.monitoring.svc:4317"
+  - name: OTEL_SERVICE_NAME
+    value: "auth-service"
+
+pdb:
+  minAvailable: 2
+
+# Progressive delivery — canary gated by success-rate analysis
+rollout:
+  enabled: true
+  strategy:
+    canary:
+      steps:
+        - setWeight: 20
+        - pause: { minutes: 5 }
+        - setWeight: 40
+        - pause: { minutes: 5 }
+        - setWeight: 100
+      analysis:
+        templates:
+          - name: success-rate
+            args:
+              - name: service
+                value: auth-service
+            metrics:
+              - name: success-rate
+                kind: SuccessRate
+                target:
+                  value: 99

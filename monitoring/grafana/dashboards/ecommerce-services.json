@@ -1,0 +1,180 @@
+{
+  "dashboard": {
+    "id": null,
+    "title": "E-Commerce Services",
+    "description": "Unified observability dashboard for all microservices — metrics, logs, and traces in one view.",
+    "tags": ["ecommerce", "microservices", "sre"],
+    "timezone": "browser",
+    "refresh": "30s",
+    "time": {
+      "from": "now-6h",
+      "to": "now"
+    },
+    "annotations": {
+      "list": [
+        {
+          "name": "Deployments",
+          "datasource": "Prometheus",
+          "iconColor": "rgba(0, 211, 255, 1)",
+          "query": "label_values(github_actions_run_total, deployment)"
+        }
+      ]
+    },
+    "panels": [
+      {
+        "id": 1,
+        "title": "Request Rate (all services)",
+        "type": "timeseries",
+        "datasource": "Prometheus",
+        "gridPos": {"h": 8, "w": 12, "x": 0, "y": 0},
+        "fieldConfig": {
+          "defaults": {
+            "unit": "ops",
+            "custom": {"drawStyle": "line", "lineInterpolation": "linear"}
+          },
+          "overrides": []
+        },
+        "targets": [
+          {
+            "expr": "sum by (job) (rate(http_requests_total[5m]))",
+            "refId": "A",
+            "legendFormat": "{{job}}"
+          }
+        ]
+      },
+      {
+        "id": 2,
+        "title": "Error Rate (all services)",
+        "type": "timeseries",
+        "datasource": "Prometheus",
+        "gridPos": {"h": 8, "w": 12, "x": 12, "y": 0},
+        "fieldConfig": {
+          "defaults": {
+            "unit": "percentunit",
+            "thresholds": {
+              "mode": "absolute",
+              "steps": [
+                {"color": "green", "value": null},
+                {"color": "yellow", "value": 0.01},
+                {"color": "red", "value": 0.05}
+              ]
+            }
+          }
+        },
+        "targets": [
+          {
+            "expr": "sum by (job) (rate(http_requests_total{status=~\"5..\"}[5m])) / sum by (job) (rate(http_requests_total[5m]))",
+            "refId": "A",
+            "legendFormat": "{{job}}"
+          }
+        ]
+      },
+      {
+        "id": 3,
+        "title": "p50 / p95 / p99 Latency (API Gateway)",
+        "type": "timeseries",
+        "datasource": "Prometheus",
+        "gridPos": {"h": 8, "w": 12, "x": 0, "y": 8},
+        "fieldConfig": {
+          "defaults": {"unit": "s"}
+        },
+        "targets": [
+          {
+            "expr": "histogram_quantile(0.50, rate(http_requests_duration_seconds_bucket{job=\"api-gateway\"}[5m]))",
+            "refId": "A",
+            "legendFormat": "p50"
+          },
+          {
+            "expr": "histogram_quantile(0.95, rate(http_requests_duration_seconds_bucket{job=\"api-gateway\"}[5m]))",
+            "refId": "B",
+            "legendFormat": "p95"
+          },
+          {
+            "expr": "histogram_quantile(0.99, rate(http_requests_duration_seconds_bucket{job=\"api-gateway\"}[5m]))",
+            "refId": "C",
+            "legendFormat": "p99"
+          }
+        ]
+      },
+      {
+        "id": 4,
+        "title": "RabbitMQ Queue Depth",
+        "type": "stat",
+        "datasource": "Prometheus",
+        "gridPos": {"h": 8, "w": 12, "x": 12, "y": 8},
+        "targets": [
+          {
+            "expr": "rabbitmq_queue_messages_ready_total",
+            "refId": "A"
+          }
+        ]
+      },
+      {
+        "id": 5,
+        "title": "Redis Memory Usage",
+        "type": "timeseries",
+        "datasource": "Prometheus",
+        "gridPos": {"h": 8, "w": 12, "x": 0, "y": 16},
+        "targets": [
+          {
+            "expr": "redis_memory_used_bytes",
+            "refId": "A"
+          }
+        ]
+      },
+      {
+        "id": 6,
+        "title": "Pod Restarts (all services)",
+        "type": "timeseries",
+        "datasource": "Prometheus",
+        "gridPos": {"h": 8, "w": 12, "x": 12, "y": 16},
+        "targets": [
+          {
+            "expr": "increase(kube_pod_container_status_restarts_total[1h])",
+            "refId": "A",
+            "legendFormat": "{{pod}}"
+          }
+        ]
+      },
+      {
+        "id": 7,
+        "title": "CPU / Memory per Service",
+        "type": "bargauge",
+        "datasource": "Prometheus",
+        "gridPos": {"h": 8, "w": 24, "x": 0, "y": 24},
+        "targets": [
+          {
+            "expr": "container_cpu_usage_seconds_total",
+            "refId": "A",
+            "legendFormat": "{{container}}"
+          },
+          {
+            "expr": "container_memory_working_bytes_bytes",
+            "refId": "B",
+            "legendFormat": "{{container}} (mem)"
+          }
+        ]
+      },
+      {
+        "id": 8,
+        "title": "Active Alerts",
+        "type": "alertlist",
+        "datasource": "Prometheus",
+        "gridPos": {"h": 8, "w": 24, "x": 0, "y": 32},
+        "options": {
+          "showLabels": true,
+          "showTime": true,
+          "sortOrder": 1,
+          "stateFilter": "alerting"
+        }
+      }
+    ]
+  },
+  "meta": {
+    "type": "dashboard",
+    "dashboard": "E-Commerce Services",
+    "canSave": true,
+    "canEdit": true,
+    "canAdmin": true
+  }
+}

@@ -1,0 +1,43 @@
+# Development environment — ArgoCD values
+# Used by: gitops/argocd/application.yaml (dev variant)
+
+image:
+  tag: "dev"
+
+replicaCount: 1
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 128Mi
+  limits:
+    cpu: 250m
+    memory: 256Mi
+
+autoscaling:
+  enabled: false
+  minReplicas: 1
+  maxReplicas: 2
+
+ingress:
+  enabled: true
+  className: nginx
+  annotations:
+    nginx.ingress.kubernetes.io/rate-limit: "1000"
+  hosts:
+    - host: dev.auth.localhost
+      paths:
+        - path: /
+          pathType: Prefix
+  tls: []
+
+env:
+  - name: ASPNETCORE_ENVIRONMENT
+    value: "Development"
+
+pdb:
+  minAvailable: 0
+
+# No canary in dev — fast feedback
+rollout:
+  enabled: false
