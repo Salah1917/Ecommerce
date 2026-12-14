@@ -1,7 +1,24 @@
-FROM node:20-alpine
+# syntax=docker/dockerfile:1
+
+FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
+WORKDIR /src
+
+COPY Directory.Build.props Directory.Packages.props global.json NuGet.config ./
+COPY src/BuildingBlocks ./src/BuildingBlocks
+COPY src/Services/CartService ./src/Services/CartService
+
+RUN dotnet restore src/Services/CartService/src/CartService.Api.csproj
+RUN dotnet publish src/Services/CartService/src/CartService.Api.csproj \
+    -c Release -o /app/publish /p:UseAppHost=false
+
+FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS runtime
 WORKDIR /app
-COPY package*.json ./
-RUN npm install --only=production
-COPY . .
-EXPOSE 3000
-CMD ["node", "src/index.js"]
+
+ENV ASPNETCORE_URLS=http://+:8080 \
+    DOTNET_RUNNING_IN_CONTAINER=true
+
+EXPOSE 8080
+
+COPY --from=build /app/publish .
+
+ENTRYPOINT ["dotnet", "CartService.Api.dll"]

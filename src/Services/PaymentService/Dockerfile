@@ -1,21 +1,24 @@
-# Stage 1: Build Setup
-FROM mcr.microsoft.com/dotnet/sdk:8.0 AS build
+# syntax=docker/dockerfile:1
+
+FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
 WORKDIR /src
-COPY *.sln ./
 
-COPY src/*.csproj ./src/
-COPY nuget.config ./
-RUN dotnet restore ./src/*.csproj
+COPY Directory.Build.props Directory.Packages.props global.json NuGet.config ./
+COPY src/BuildingBlocks ./src/BuildingBlocks
+COPY src/Services/PaymentService ./src/Services/PaymentService
 
-COPY src/ ./src/
+RUN dotnet restore src/Services/PaymentService/src/PaymentService.Api.csproj
+RUN dotnet publish src/Services/PaymentService/src/PaymentService.Api.csproj \
+    -c Release -o /app/publish /p:UseAppHost=false
 
-WORKDIR /src/src
-RUN dotnet publish *.csproj -c Release -o /app/publish /p:UseAppHost=false
-
-# Stage 2: Clean Runtime environment
-FROM mcr.microsoft.com/dotnet/aspnet:8.0 AS runtime
+FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS runtime
 WORKDIR /app
+
+ENV ASPNETCORE_URLS=http://+:8080 \
+    DOTNET_RUNNING_IN_CONTAINER=true
+
+EXPOSE 8080
+
 COPY --from=build /app/publish .
 
-# 👇 FIXED: Points to your exact output binary name
 ENTRYPOINT ["dotnet", "PaymentService.Api.dll"]
