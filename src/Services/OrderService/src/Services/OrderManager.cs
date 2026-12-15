@@ -101,7 +101,10 @@ public sealed class OrderManager
         }
         catch (ServiceUnavailableException exception)
         {
-            _logger.LogWarning(exception, "Cart lookup failed during checkout");
+            _logger.LogWarning(
+                exception,
+                "Cart lookup failed during checkout for user {UserId}",
+                userId);
             return Failure(503, "Cart service is unavailable. Please retry.");
         }
 
@@ -119,7 +122,10 @@ public sealed class OrderManager
         }
         catch (ServiceUnavailableException exception)
         {
-            _logger.LogWarning(exception, "Address lookup failed during checkout");
+            _logger.LogWarning(
+                exception,
+                "Address lookup failed during checkout for user {UserId}",
+                userId);
             return Failure(503, "User service is unavailable. Please retry.");
         }
 
@@ -145,7 +151,10 @@ public sealed class OrderManager
         }
         catch (ServiceUnavailableException exception)
         {
-            _logger.LogWarning(exception, "Product lookup failed during checkout");
+            _logger.LogWarning(
+                exception,
+                "Product lookup failed during checkout for user {UserId}",
+                userId);
             return Failure(503, "Product service is unavailable. Please retry.");
         }
 
@@ -164,12 +173,21 @@ public sealed class OrderManager
         }
         catch (ServiceUnavailableException exception)
         {
-            _logger.LogWarning(exception, "Stock reservation failed during checkout");
+            _logger.LogWarning(
+                exception,
+                "Stock reservation failed during checkout for user {UserId} (order {OrderId})",
+                userId,
+                orderId);
             return Failure(503, "Product service is unavailable. Please retry.");
         }
 
         if (!reservation.Succeeded)
         {
+            _logger.LogWarning(
+                "Insufficient stock for checkout by user {UserId}: {UnavailableCount} item(s) unavailable",
+                userId,
+                reservation.UnavailableItems.Count);
+
             return new OrderCreateResult(
                 409,
                 null,
@@ -629,6 +647,11 @@ public sealed class OrderManager
         if (order.Status != OrderStatus.PendingPayment)
         {
             // Duplicate delivery or an order already moved on; payment is idempotent.
+            _logger.LogDebug(
+                "Duplicate PaymentSucceeded ignored for order {OrderId} in status {Status}",
+                order.Id,
+                ToSnake(order.Status));
+
             return false;
         }
 
@@ -673,8 +696,21 @@ public sealed class OrderManager
         var order = await _db.Orders
             .SingleOrDefaultAsync(item => item.Id == message.OrderId, cancellationToken);
 
-        if (order is null || order.Status != OrderStatus.PendingPayment)
+        if (order is null)
         {
+            _logger.LogWarning(
+                "PaymentFailed for unknown order {OrderId}", message.OrderId);
+
+            return false;
+        }
+
+        if (order.Status != OrderStatus.PendingPayment)
+        {
+            _logger.LogDebug(
+                "Duplicate PaymentFailed ignored for order {OrderId} in status {Status}",
+                order.Id,
+                ToSnake(order.Status));
+
             return false;
         }
 
@@ -790,12 +826,24 @@ public sealed class OrderManager
 
         if (!string.Equals(record.RequestHash, requestHash, StringComparison.Ordinal))
         {
+            _logger.LogWarning(
+                "Idempotency key reused with a different request by user {UserId}",
+                userId);
+
             return Failure(
                 422, "Idempotency key was reused with a different request.");
         }
 
         var response = JsonSerializer.Deserialize<CreateOrderResponse>(
             record.ResponseJson, StoredJson);
+
+        if (response is not null)
+        {
+            _logger.LogInformation(
+                "Idempotent checkout replayed for order {OrderId} (user {UserId})",
+                record.OrderId,
+                userId);
+        }
 
         return response is null
             ? null
@@ -903,6 +951,11 @@ public sealed class OrderManager
                     order.Total,
                     reason,
                     cancellationToken);
+
+                _logger.LogInformation(
+                    "Refund requested for cancelled order {OrderId} (payment intent {PaymentIntentId})",
+                    order.Id,
+                    order.PaymentIntentId);
             }
             catch (ServiceUnavailableException exception)
             {
@@ -989,10 +1042,18 @@ public sealed class OrderManager
             return;
         }
 
+        var fromState = saga.State;
+
         saga.State = state;
         saga.FailureReason = failureReason;
         saga.CompletedAt = now;
         saga.UpdatedAt = now;
+
+        _logger.LogInformation(
+            "Order saga for {OrderId} {FromState} -> {ToState}",
+            orderId,
+            fromState,
+            state);
     }
 
     private Task PublishTransitionAsync(
@@ -1029,6 +1090,14 @@ public sealed class OrderManager
     {
         var from = order.Status;
         order.Status = target;
+
+        // Central saga boundary: every status change funnels through here.
+        // The free-text reason is deliberately not logged.
+        _logger.LogInformation(
+            "Order {OrderId} {FromStatus} -> {ToStatus}",
+            order.Id,
+            ToSnake(from),
+            ToSnake(target));
 
         order.StatusHistory.Add(new OrderStatusHistory
         {

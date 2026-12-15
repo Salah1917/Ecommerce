@@ -41,15 +41,22 @@ public sealed class AuthTokenRevoker : IAuthTokenRevoker
 
         var payload = await response.Content.ReadAsStringAsync(cancellationToken);
 
-        if (string.IsNullOrWhiteSpace(payload))
+        var revoked = 0;
+
+        if (!string.IsNullOrWhiteSpace(payload))
         {
-            return 0;
+            using var document = System.Text.Json.JsonDocument.Parse(payload);
+
+            revoked = document.RootElement.TryGetProperty("revoked_count", out var count)
+                ? count.GetInt32()
+                : 0;
         }
 
-        using var document = System.Text.Json.JsonDocument.Parse(payload);
+        _logger.LogInformation(
+            "Revoked {Count} token(s) for user {UserId} via Auth Service",
+            revoked,
+            userId);
 
-        return document.RootElement.TryGetProperty("revoked_count", out var count)
-            ? count.GetInt32()
-            : 0;
+        return revoked;
     }
 }

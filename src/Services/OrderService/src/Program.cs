@@ -35,7 +35,8 @@ builder.Services
             $"{builder.Configuration["Services:CartBaseUrl"] ?? "http://cart-service:8080"}/");
         client.Timeout = TimeSpan.FromSeconds(
             builder.Configuration.GetValue("Services:CartTimeoutSeconds", 5));
-    });
+    })
+    .AddCorrelationIdPropagation();
 
 builder.Services
     .AddHttpClient<IAddressClient, AddressClient>(client =>
@@ -44,7 +45,8 @@ builder.Services
             $"{builder.Configuration["Services:UserBaseUrl"] ?? "http://user-service:8080"}/");
         client.Timeout = TimeSpan.FromSeconds(
             builder.Configuration.GetValue("Services:UserTimeoutSeconds", 5));
-    });
+    })
+    .AddCorrelationIdPropagation();
 
 builder.Services
     .AddHttpClient<IProductClient, ProductClient>(client =>
@@ -53,7 +55,8 @@ builder.Services
             $"{builder.Configuration["Services:ProductBaseUrl"] ?? "http://product-service:8080"}/");
         client.Timeout = TimeSpan.FromSeconds(
             builder.Configuration.GetValue("Services:ProductTimeoutSeconds", 5));
-    });
+    })
+    .AddCorrelationIdPropagation();
 
 builder.Services
     .AddHttpClient<IPaymentClient, PaymentClient>(client =>
@@ -62,7 +65,8 @@ builder.Services
             $"{builder.Configuration["Services:PaymentBaseUrl"] ?? "http://payment-service:8080"}/");
         client.Timeout = TimeSpan.FromSeconds(
             builder.Configuration.GetValue("Services:PaymentTimeoutSeconds", 10));
-    });
+    })
+    .AddCorrelationIdPropagation();
 
 builder.AddEcommerceMassTransit(bus =>
 {

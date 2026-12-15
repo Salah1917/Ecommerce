@@ -16,19 +16,22 @@ public sealed class MediaManager
     private readonly ISystemClock _clock;
     private readonly MinioOptions _minio;
     private readonly MediaOptions _media;
+    private readonly ILogger<MediaManager> _logger;
 
     public MediaManager(
         IObjectStorage storage,
         IImageProcessor images,
         ISystemClock clock,
         IOptions<MinioOptions> minio,
-        IOptions<MediaOptions> media)
+        IOptions<MediaOptions> media,
+        ILogger<MediaManager> logger)
     {
         _storage = storage;
         _images = images;
         _clock = clock;
         _minio = minio.Value;
         _media = media.Value;
+        _logger = logger;
 
         Buckets = new HashSet<string>(
             new[]
@@ -103,6 +106,13 @@ public sealed class MediaManager
             "image/webp",
             cancellationToken);
 
+        // Object key/size only: never the (signed/public) URLs just built.
+        _logger.LogInformation(
+            "Stored uploaded media {MediaKey} in bucket {Bucket} ({Bytes} bytes)",
+            key,
+            target,
+            image.Original.Length);
+
         return ServiceResult<MediaUpload>.Ok(new MediaUpload(
             key,
             PublicUrl(key),
@@ -151,6 +161,13 @@ public sealed class MediaManager
 
         var url = await _storage.CreateReadUrlAsync(
             bucket, objectKey, lifetime, cancellationToken);
+
+        // The signed URL itself is a bearer credential and is never logged.
+        _logger.LogDebug(
+            "Created signed read URL for {Bucket}/{ObjectKey} (expires in {LifetimeMinutes} minutes)",
+            bucket,
+            objectKey,
+            lifetime.TotalMinutes);
 
         return ServiceResult<SignedUrl>.Ok(
             new SignedUrl(url, (int)lifetime.TotalSeconds));

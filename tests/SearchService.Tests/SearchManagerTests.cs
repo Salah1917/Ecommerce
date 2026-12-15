@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using SearchService.Api.Models;
 using SearchService.Api.Options;
@@ -13,7 +14,8 @@ public sealed class SearchManagerTests
     {
         var manager = new SearchManager(
             new SuggestingIndex(),
-            Options.Create(new ElasticsearchOptions()));
+            Options.Create(new ElasticsearchOptions()),
+            NullLogger<SearchManager>.Instance);
 
         var response = await manager.SearchAsync(
             new SearchQuery(

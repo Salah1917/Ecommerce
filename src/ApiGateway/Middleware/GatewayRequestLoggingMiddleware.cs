@@ -35,14 +35,44 @@ public sealed class GatewayRequestLoggingMiddleware
                 ? context.User.FindFirst("user_id")?.Value
                 : null;
 
-            _logger.LogInformation(
-                "Gateway {Method} {Path} -> {StatusCode} in {ElapsedMs} ms (request_id={RequestId}, user_id={UserId})",
-                context.Request.Method,
-                context.Request.Path + context.Request.QueryString,
-                context.Response.StatusCode,
-                stopwatch.Elapsed.TotalMilliseconds,
-                context.Items[RequestIdMiddleware.ItemKey],
-                userId);
+            // Path only: the query string can carry tokens and other
+            // sensitive values and must never reach the logs.
+            var method = context.Request.Method;
+            var path = context.Request.Path.Value;
+            var statusCode = context.Response.StatusCode;
+            var elapsedMs = stopwatch.Elapsed.TotalMilliseconds;
+            var requestId = context.Items[RequestIdMiddleware.ItemKey];
+
+            if (IsProbePath(context.Request.Path))
+            {
+                _logger.LogDebug(
+                    "Gateway {Method} {Path} -> {StatusCode} in {ElapsedMs} ms (request_id={RequestId}, user_id={UserId})",
+                    method, path, statusCode, elapsedMs, requestId, userId);
+            }
+            else if (statusCode >= StatusCodes.Status500InternalServerError)
+            {
+                _logger.LogError(
+                    "Gateway {Method} {Path} -> {StatusCode} in {ElapsedMs} ms (request_id={RequestId}, user_id={UserId})",
+                    method, path, statusCode, elapsedMs, requestId, userId);
+            }
+            else if (statusCode >= StatusCodes.Status400BadRequest)
+            {
+                _logger.LogWarning(
+                    "Gateway {Method} {Path} -> {StatusCode} in {ElapsedMs} ms (request_id={RequestId}, user_id={UserId})",
+                    method, path, statusCode, elapsedMs, requestId, userId);
+            }
+            else
+            {
+                _logger.LogInformation(
+                    "Gateway {Method} {Path} -> {StatusCode} in {ElapsedMs} ms (request_id={RequestId}, user_id={UserId})",
+                    method, path, statusCode, elapsedMs, requestId, userId);
+            }
         }
     }
+
+    private static bool IsProbePath(PathString path) =>
+        path.StartsWithSegments("/health") ||
+        path.StartsWithSegments("/ready") ||
+        path.StartsWithSegments("/metrics") ||
+        path.StartsWithSegments("/swagger");
 }

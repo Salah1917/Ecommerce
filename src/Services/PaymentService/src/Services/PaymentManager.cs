@@ -150,6 +150,11 @@ public sealed class PaymentManager
 
         if (alreadyProcessed)
         {
+            _logger.LogInformation(
+                "Duplicate Stripe event {EventId} ({EventType}) ignored",
+                envelope.EventId,
+                envelope.EventType);
+
             return ServiceResult<WebhookResponse>.Ok(
                 new WebhookResponse("duplicate"));
         }
@@ -189,18 +194,23 @@ public sealed class PaymentManager
         {
             await _db.SaveChangesAsync(cancellationToken);
         }
-        catch (DbUpdateException exception)
+        catch (DbUpdateException)
         {
             // Concurrent delivery of the same event lost the unique race; the other
             // request owns processing, so answer 200 to stop Stripe retrying.
             _logger.LogInformation(
-                exception,
-                "Stripe event {EventId} was processed concurrently",
-                envelope.EventId);
+                "Stripe event {EventId} ({EventType}) was already processed concurrently; acknowledging duplicate",
+                envelope.EventId,
+                envelope.EventType);
 
             return ServiceResult<WebhookResponse>.Ok(
                 new WebhookResponse("duplicate"));
         }
+
+        _logger.LogInformation(
+            "Processed Stripe event {EventId} ({EventType})",
+            envelope.EventId,
+            envelope.EventType);
 
         return ServiceResult<WebhookResponse>.Ok(new WebhookResponse("processed"));
     }
@@ -355,6 +365,10 @@ public sealed class PaymentManager
             or PaymentStatus.PartiallyRefunded
             or PaymentStatus.Refunded)
         {
+            _logger.LogDebug(
+                "payment_intent.succeeded already applied for intent {PaymentIntentId}",
+                envelope.PaymentIntentId);
+
             return;
         }
 
@@ -397,6 +411,11 @@ public sealed class PaymentManager
 
         if (payment.Status != PaymentStatus.Pending)
         {
+            _logger.LogDebug(
+                "payment_intent.payment_failed ignored for intent {PaymentIntentId} in status {Status}",
+                envelope.PaymentIntentId,
+                payment.Status);
+
             return;
         }
 

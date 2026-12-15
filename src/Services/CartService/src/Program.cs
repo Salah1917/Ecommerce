@@ -39,7 +39,8 @@ builder.Services
         3,
         attempt => TimeSpan.FromMilliseconds(200 * Math.Pow(2, attempt))))
     .AddTransientHttpErrorPolicy(policy =>
-        policy.CircuitBreakerAsync(5, TimeSpan.FromSeconds(30)));
+        policy.CircuitBreakerAsync(5, TimeSpan.FromSeconds(30)))
+    .AddCorrelationIdPropagation();
 
 builder.Services
     .AddHealthChecks()

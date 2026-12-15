@@ -202,6 +202,12 @@ public sealed class AuthManager
                 user.Id, email, ipAddress, userAgent, LoginOutcomes.InvalidCredentials, cancellationToken);
             await _db.SaveChangesAsync(cancellationToken);
 
+            _logger.LogWarning(
+                "Failed login for user {UserId} from {IpAddress} ({Attempts} consecutive failures)",
+                user.Id,
+                ipAddress ?? "unknown",
+                user.FailedLoginAttempts);
+
             return AuthResult<LoginResult>.Fail(401, "Invalid email or password");
         }
 
@@ -243,6 +249,11 @@ public sealed class AuthManager
         RecordAttempt(
             user.Id, email, ipAddress, userAgent, LoginOutcomes.Success, cancellationToken);
         await _db.SaveChangesAsync(cancellationToken);
+
+        _logger.LogInformation(
+            "User {UserId} logged in from {IpAddress}",
+            user.Id,
+            ipAddress ?? "unknown");
 
         return AuthResult<LoginResult>.Ok(
             200,
@@ -320,6 +331,9 @@ public sealed class AuthManager
 
         await _db.SaveChangesAsync(cancellationToken);
 
+        _logger.LogInformation(
+            "Rotated refresh token for user {UserId}", user.Id);
+
         return AuthResult<RefreshResult>.Ok(
             200,
             new RefreshResult(
@@ -349,6 +363,9 @@ public sealed class AuthManager
         token.RevokedReason = "logout";
 
         await _db.SaveChangesAsync(cancellationToken);
+
+        _logger.LogInformation(
+            "Logged out user {UserId}; refresh token revoked", token.UserId);
     }
 
     public async Task<int> LogoutAllAsync(Guid userId, CancellationToken cancellationToken)
@@ -399,6 +416,11 @@ public sealed class AuthManager
         {
             otp.AttemptCount++;
             await _db.SaveChangesAsync(cancellationToken);
+
+            _logger.LogWarning(
+                "Failed OTP verification for user {UserId} ({Attempts} attempts)",
+                user.Id,
+                otp.AttemptCount);
 
             return AuthResult<MessageResponse>.Fail(400, "Invalid OTP");
         }
@@ -463,6 +485,8 @@ public sealed class AuthManager
 
         await _db.SaveChangesAsync(cancellationToken);
 
+        _logger.LogInformation("Re-issued OTP for user {UserId}", user.Id);
+
         return AuthResult<MessageResponse>.Ok(200, new MessageResponse(genericMessage));
     }
 
@@ -509,6 +533,8 @@ public sealed class AuthManager
             cancellationToken);
 
         await _db.SaveChangesAsync(cancellationToken);
+
+        _logger.LogInformation("Issued password reset for user {UserId}", user.Id);
 
         return AuthResult<MessageResponse>.Ok(200, new MessageResponse(genericMessage));
     }
@@ -561,6 +587,13 @@ public sealed class AuthManager
             userId, reason, DateTimeOffset.UtcNow, cancellationToken);
 
         await _db.SaveChangesAsync(cancellationToken);
+
+        if (count > 0)
+        {
+            _logger.LogInformation(
+                "Revoked {Count} refresh token(s) for user {UserId} ({Reason})",
+                count, userId, reason);
+        }
 
         return count;
     }

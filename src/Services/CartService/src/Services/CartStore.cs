@@ -72,7 +72,22 @@ public sealed class RedisCartStore : ICartStore
                 continue;
             }
 
-            var line = JsonSerializer.Deserialize<CartLine>(entry.Value.ToString(), Json);
+            CartLine? line;
+
+            try
+            {
+                line = JsonSerializer.Deserialize<CartLine>(entry.Value.ToString(), Json);
+            }
+            catch (JsonException exception)
+            {
+                _logger.LogWarning(
+                    exception,
+                    "Discarding unreadable cart entry {Field} for user {UserId}",
+                    entry.Name,
+                    userId);
+
+                continue;
+            }
 
             if (line is not null)
             {

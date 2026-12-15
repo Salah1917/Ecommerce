@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Ecommerce.ServiceDefaults.Observability;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
@@ -23,14 +24,23 @@ public static class ServiceDefaultsExtensions
         ArgumentException.ThrowIfNullOrWhiteSpace(serviceName);
 
         builder.Services.AddHttpContextAccessor();
+        builder.Services.AddTransient<CorrelationIdHandler>();
         builder.Services.AddProblemDetails(options =>
         {
             options.CustomizeProblemDetails = context =>
             {
+                var requestId = CorrelationId.Get(context.HttpContext)
+                    ?? context.HttpContext.TraceIdentifier;
+
                 context.ProblemDetails.Extensions["service"] = serviceName;
-                context.ProblemDetails.Extensions["trace_id"] = context.HttpContext.TraceIdentifier;
+                context.ProblemDetails.Extensions["request_id"] = requestId;
+                context.ProblemDetails.Extensions["trace_id"] = requestId;
             };
         });
+
+        // Maps unhandled exceptions to ProblemDetails and logs them once;
+        // consumed by UseExceptionHandler() in UseEcommerceObservability.
+        builder.Services.AddExceptionHandler<LoggingExceptionHandler>();
 
         builder.Services
             .AddControllers()
@@ -53,8 +63,12 @@ public static class ServiceDefaultsExtensions
                     Title = "Validation failed",
                     Type = "https://tools.ietf.org/html/rfc4918#section-11.2"
                 };
+                var requestId = CorrelationId.Get(context.HttpContext)
+                    ?? context.HttpContext.TraceIdentifier;
+
                 problem.Extensions["service"] = serviceName;
-                problem.Extensions["trace_id"] = context.HttpContext.TraceIdentifier;
+                problem.Extensions["request_id"] = requestId;
+                problem.Extensions["trace_id"] = requestId;
 
                 return new ObjectResult(problem)
                 {
@@ -72,16 +86,29 @@ public static class ServiceDefaultsExtensions
     }
 
     /// <summary>
-    /// Adds exception-to-ProblemDetails handling and Prometheus HTTP metrics.
-    /// Call after <c>Build()</c> and before mapping endpoints.
+    /// Adds correlation-id/request logging, exception-to-ProblemDetails
+    /// handling, and Prometheus HTTP metrics. The logging middleware runs
+    /// outermost so its scope (and the response <c>X-Request-Id</c> header)
+    /// covers exception handling. Call after <c>Build()</c> and before
+    /// mapping endpoints.
     /// </summary>
     public static WebApplication UseEcommerceObservability(this WebApplication app)
     {
+        app.UseMiddleware<RequestLoggingMiddleware>();
         app.UseExceptionHandler();
         app.UseHttpMetrics();
 
         return app;
     }
+
+    /// <summary>
+    /// Propagates the ambient <c>X-Request-Id</c> correlation id to the
+    /// downstream service called by this HTTP client. Chain onto any
+    /// <c>AddHttpClient(...)</c> registration.
+    /// </summary>
+    public static IHttpClientBuilder AddCorrelationIdPropagation(
+        this IHttpClientBuilder builder) =>
+        builder.AddHttpMessageHandler<CorrelationIdHandler>();
 
     /// <summary>
     /// Maps the shared <c>/health</c>, <c>/ready</c>, and <c>/metrics</c> endpoints.

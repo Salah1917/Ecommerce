@@ -1,5 +1,6 @@
 using Ecommerce.Contracts.Events;
 using MassTransit.Testing;
+using Microsoft.Extensions.Logging.Abstractions;
 using SearchService.Api.Consumers;
 using SearchService.Tests.Infrastructure;
 using Xunit;
@@ -107,9 +108,12 @@ public sealed class ProductIndexConsumerTests
         InMemoryProductSearchIndex index)
     {
         var harness = new InMemoryTestHarness();
-        harness.Consumer(() => new ProductCreatedConsumer(index));
-        harness.Consumer(() => new ProductUpdatedConsumer(index));
-        harness.Consumer(() => new ProductDeletedConsumer(index));
+        harness.Consumer(() => new ProductCreatedConsumer(
+            index, NullLogger<ProductCreatedConsumer>.Instance));
+        harness.Consumer(() => new ProductUpdatedConsumer(
+            index, NullLogger<ProductUpdatedConsumer>.Instance));
+        harness.Consumer(() => new ProductDeletedConsumer(
+            index, NullLogger<ProductDeletedConsumer>.Instance));
 
         return harness;
     }

@@ -57,10 +57,15 @@ public sealed class GatewayRateLimitMiddleware
         }
         catch (Exception exception)
         {
+            // Fail open: a rate-limit store outage must not take the
+            // storefront down. The tier (not the raw key, which embeds the
+            // user id/IP) identifies the affected limit in logs.
             _logger.LogWarning(
                 exception,
-                "Rate limit store unavailable; allowing request {Path}",
-                context.Request.Path);
+                "Rate limit store unavailable (tier {Tier}); allowing request {Method} {Path}",
+                tier,
+                context.Request.Method,
+                context.Request.Path.Value);
 
             await _next(context);
             return;
@@ -76,11 +81,22 @@ public sealed class GatewayRateLimitMiddleware
         {
             RejectedRequests.WithLabels(tier).Inc();
 
+            _logger.LogWarning(
+                "Rate limit exceeded (tier {Tier}, limit {Limit}) for {Method} {Path}; retry after {RetryAfterSeconds}s",
+                tier,
+                decision.Limit,
+                context.Request.Method,
+                context.Request.Path.Value,
+                Math.Max(1, decision.RetryAfterSeconds));
+
             headers.RetryAfter = Math.Max(1, decision.RetryAfterSeconds)
                 .ToString(CultureInfo.InvariantCulture);
 
             context.Response.StatusCode = StatusCodes.Status429TooManyRequests;
             context.Response.ContentType = "application/problem+json";
+
+            var requestId = context.Items[RequestIdMiddleware.ItemKey] as string
+                ?? context.TraceIdentifier;
 
             await context.Response.WriteAsJsonAsync(new
             {
@@ -89,7 +105,8 @@ public sealed class GatewayRateLimitMiddleware
                 status = StatusCodes.Status429TooManyRequests,
                 detail = "The request rate limit has been exceeded. Retry after the indicated delay.",
                 service = "api-gateway",
-                trace_id = context.TraceIdentifier
+                request_id = requestId,
+                trace_id = requestId
             }, cancellationToken: context.RequestAborted);
 
             return;
