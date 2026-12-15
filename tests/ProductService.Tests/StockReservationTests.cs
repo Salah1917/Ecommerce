@@ -174,6 +174,69 @@ public sealed class StockReservationTests
     }
 
     [Fact]
+    public async Task Restock_returns_committed_stock_once()
+    {
+        using var factory = new ProductApiFactory();
+        var client = new ProductTestClient(factory);
+        var product = await CreateProductAsync(client, stock: 5);
+        var variantId = product.Variants[0].Id;
+        var orderId = Guid.NewGuid();
+
+        var reserved = await client.PostAsync(
+            "/api/internal/products/stock/reserve",
+            Reserve(orderId, variantId, 2),
+            internalApiKey: ProductTestClient.InternalApiKey);
+
+        var reservation = (await client.ReadAsync<StockReservationBody>(reserved))!;
+
+        var tooEarly = await client.PostAsync(
+            "/api/internal/products/stock/restock",
+            new
+            {
+                order_id = orderId,
+                reservation_id = reservation.ReservationId
+            },
+            internalApiKey: ProductTestClient.InternalApiKey);
+
+        Assert.Equal(HttpStatusCode.Conflict, tooEarly.StatusCode);
+
+        await client.PostAsync(
+            "/api/internal/products/stock/commit",
+            new
+            {
+                order_id = orderId,
+                reservation_id = reservation.ReservationId
+            },
+            internalApiKey: ProductTestClient.InternalApiKey);
+
+        Assert.Equal(3, await GetStockAsync(client, variantId));
+
+        var restocked = await client.PostAsync(
+            "/api/internal/products/stock/restock",
+            new
+            {
+                order_id = orderId,
+                reservation_id = reservation.ReservationId
+            },
+            internalApiKey: ProductTestClient.InternalApiKey);
+
+        Assert.Equal(HttpStatusCode.OK, restocked.StatusCode);
+        Assert.Equal(5, await GetStockAsync(client, variantId));
+
+        var again = await client.PostAsync(
+            "/api/internal/products/stock/restock",
+            new
+            {
+                order_id = orderId,
+                reservation_id = reservation.ReservationId
+            },
+            internalApiKey: ProductTestClient.InternalApiKey);
+
+        Assert.Equal(HttpStatusCode.OK, again.StatusCode);
+        Assert.Equal(5, await GetStockAsync(client, variantId));
+    }
+
+    [Fact]
     public async Task Sweep_expires_abandoned_reservations_and_restores_stock()
     {
         using var factory = new ProductApiFactory();
