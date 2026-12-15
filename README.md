@@ -1,304 +1,112 @@
-# E-Commerce Platform
+# E-Commerce Platform — Backend
 
-Microservices-based e-commerce backend built with **ASP.NET Core** and **Node.js**, containerized with **Docker Compose**, monitored with **Prometheus + Grafana**, and deployed via **GitHub Actions CI/CD**.
+A unified **.NET 10 LTS** microservices e-commerce backend: nine ASP.NET Core
+services behind a **YARP API gateway**, communicating synchronously over HTTP
+(internal API key) and asynchronously over **MassTransit + RabbitMQ** with an
+EF Core transactional outbox. All services expose identical observability
+endpoints (`/health`, `/ready`, `/metrics`) and speak `snake_case` JSON with
+RFC 7807 `ProblemDetails` errors.
 
-## Architecture
+> The previous Node.js services live, frozen, under `legacy/node-services/`.
+> They are reference only — nothing in the solution builds or runs them.
 
-| Component | Stack | Database | Description |
-|-----------|-------|----------|-------------|
-| **API Gateway** | Node.js (Express) | Redis | Routing, JWT validation, rate limiting |
-| **Auth Service** | ASP.NET Core 8 | SQL Server | Register, login, OTP, password reset |
-| **User Service** | ASP.NET Core 8 | SQL Server | Profiles, addresses, admin user mgmt |
-| **Product Service** | ASP.NET Core 8 | SQL Server + Redis | Catalog, categories, inventory |
-| **Cart Service** | Node.js (Express) | Redis | In-memory cart with TTL |
-| **Order Service** | ASP.NET Core 8 | SQL Server | Order lifecycle, state machine |
-| **Payment Service** | ASP.NET Core 8 | SQL Server | Stripe integration, webhooks, refunds |
-| **Notification Service** | Node.js (Express) | RabbitMQ | Event-driven email/SMS |
-| **Search Service** | Node.js (Express) | Elasticsearch | Full-text product search |
-| **Media Service** | Node.js (Express) | MinIO/S3 | Image upload, processing, signed URLs |
+## Solution layout
 
-### Infrastructure
+| Path | Contents |
+|---|---|
+| `src/ApiGateway/` | YARP reverse proxy: JWT policies, header-trust boundary, Redis rate limiting, CORS, downstream-health aggregation (`/health`, `/ready`, `/metrics`) |
+| `src/Services/*Service/` | The nine services: Auth, User, Product, Cart, Order, Payment, Notification, Search, Media |
+| `src/BuildingBlocks/Ecommerce.Contracts/` | Shared integration events, stock commands, enums |
+| `src/BuildingBlocks/Ecommerce.ServiceDefaults/` | Shared JWT/internal-key auth, MassTransit/outbox setup, health checks, metrics |
+| `tests/` | One xUnit test project per service plus `ApiGateway.Tests` |
+| `scripts/` | `init-databases.sql`, `migrate-databases.sh`, `seed.sql`, `seed.sh` |
+| `docs/` | Requirements, architecture, API reference, database schemas, UML diagrams |
+| `legacy/node-services/` | Retired Node.js implementations (reference only) |
 
-| Service | Purpose |
-|---------|---------|
-| **SQL Server** | Primary database for ASP.NET services |
-| **Redis** | Caching, cart storage, rate limiting |
-| **RabbitMQ** | Event bus for async communication |
-| **Elasticsearch** | Product search indexing |
-| **MinIO** | S3-compatible file storage |
-| **Prometheus** | Metrics collection from all services |
-| **Grafana** | Dashboards and alerting |
+## Services and ports
 
-## Prerequisites
+Every container listens on **8080 internally**. The gateway is published on
+host port **3000**; services keep their established host ports for direct
+debugging. Data stores: SQL Server (host `1434`), Redis `6379`,
+RabbitMQ `5672`/`15672`, Elasticsearch `9200`, MinIO `9000`/`9001`,
+MailHog `1025`/`8025`.
 
-- [Docker](https://docs.docker.com/get-docker/) + [Docker Compose](https://docs.docker.com/compose/install/)
-- .NET 8 SDK (for local ASP.NET development)
-- Node.js 20 (for local Node.js development)
+| Service | Host → container | Owns |
+|---|---|---|
+| API Gateway | `3000 → 8080` | Routing, JWT validation, rate limiting, tenant header trust |
+| Auth | `5001 → 8080` | Registration, OTP, login lockout, refresh-token rotation |
+| User | `5002 → 8080` | Profiles, addresses, admin user status |
+| Product | `5003 → 8080` | Categories, products, variants, stock reservations |
+| Order | `5004 → 8080` | Checkout saga, idempotency, order state machine |
+| Payment | `5005 → 8080` | Stripe PaymentIntents, signed webhooks, refunds |
+| Cart | `5006 → 8080` | Redis-backed carts (no SQL database) |
+| Search | `5007 → 8080` | Elasticsearch product index (no SQL database) |
+| Media | `5008 → 8080` | MinIO uploads, image renditions, signed URLs (no SQL database) |
+| Notification | internal only (`5009` in dev override) | SMTP email, preferences, delivery log |
 
-## Quick Start
+## Quickstart — running locally without Docker Compose orchestration
+
+Infrastructure (SQL Server, Redis, RabbitMQ, Elasticsearch, MinIO) still runs
+in containers; the services themselves run on the host via `dotnet run`.
+Connection strings in `appsettings.json` use Compose hostnames, so override
+them with `Section__Key` environment variables pointing at `localhost`.
 
 ```bash
-# 1. Clone the repository
-git clone <repo-url>
-cd ecommerce
+# 0. Prerequisites: .NET 10 SDK, Docker (for infra only)
+dotnet --version            # 10.x
 
-# 2. Copy environment file and fill in secrets
-cp .env.example .env
-# Edit .env — at minimum set JWT_SECRET, STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET
+# 1. Start infrastructure only
+docker run -d --name sqlserver -e ACCEPT_EULA=Y -e MSSQL_SA_PASSWORD='Your_password123' \
+  -p 1434:1433 mcr.microsoft.com/mssql/server:2022-latest
+docker run -d --name redis   -p 6379:6379 redis:7
+docker run -d --name rabbitmq -p 5672:5672 -p 15672:15672 rabbitmq:3-management
+docker run -d --name elasticsearch -p 9200:9200 \
+  -e discovery.type=single-node -e xpack.security.enabled=false \
+  docker.elastic.co/elasticsearch/elasticsearch:8.x
+docker run -d --name minio -p 9000:9000 -p 9001:9001 \
+  -e MINIO_ROOT_USER=minioadmin -e MINIO_ROOT_PASSWORD=minioadmin \
+  minio/minio server /data --console-address ":9001"
 
-# 3. Start all services
-make up
-# or: docker compose up -d
+# 2. Create the per-service databases, apply EF migrations, seed demos
+sqlcmd -S localhost,1434 -U sa -P 'Your_password123' -i scripts/init-databases.sql
+bash scripts/migrate-databases.sh
+sqlcmd -S localhost,1434 -U sa -P 'Your_password123' -d AuthDb -i scripts/seed.sql
 
-# 4. Verify everything is running
-make ps
-# or: docker compose ps
+# 3. Run a service (example: Auth on host port 5001)
+cd src/Services/AuthService/src
+ConnectionStrings__DefaultConnection="Server=localhost,1434;Database=AuthDb;User Id=sa;Password=Your_password123;TrustServerCertificate=True;Encrypt=False" \
+Redis__Url="localhost:6379" RabbitMq__Host=localhost \
+ASPNETCORE_URLS="http://localhost:5001" dotnet run
 
-# 5. Check the API Gateway health endpoint
+# 4. Run the remaining services the same way, then the gateway on :3000
+cd src/ApiGateway
+ASPNETCORE_URLS="http://localhost:3000" dotnet run
 curl http://localhost:3000/health
 ```
 
-The API Gateway is available at **http://localhost:3000**.
+Without overriding, `dotnet run` uses the development secrets in each
+`appsettings.json`. Seed the catalog (via the gateway admin API, so search
+indexing is fed by events) with `bash scripts/seed.sh` once the gateway and
+services are up.
 
-## Usage
+> Full-stack container runs are owned by the DevOps hand-off in
+> [docs/architecture.md](docs/architecture.md#devops-hand-off-guide) — this
+> branch intentionally does not change any Compose/CI/monitoring files.
 
-### Makefile Commands
-
-| Command | Description |
-|---------|-------------|
-| `make up` | Start all services |
-| `make down` | Stop all services |
-| `make logs` | Tail logs from all services |
-| `make ps` | List running services |
-| `make rebuild` | Rebuild images and restart |
-| `make seed` | Seed databases with test data |
-| `make reset` | Full clean restart (removes volumes) |
-| `make up-monitoring` | Start with Prometheus/Grafana |
-| `make monitoring-urls` | Show monitoring dashboard URLs |
-
-### Docker Compose Profiles
+## Build and test
 
 ```bash
-# Development (with hot-reload for Node.js services)
-docker compose up -d
-
-# With monitoring stack
-docker compose -f docker-compose.yml -f docker-compose.monitoring.yml up -d
-
-# Production
-docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
+dotnet build Ecommerce.sln -c Release
+dotnet test  Ecommerce.sln
 ```
 
-### Running a Service Locally
+## Documentation
 
-```bash
-# ASP.NET Core service
-cd src/Services/AuthService/src
-dotnet run
+- [Requirements](docs/requirements.md) — FR-1…FR-10 + non-functional requirements
+- [Architecture](docs/architecture.md) — boundaries, sync/async topology, DevOps hand-off
+- [API reference](docs/api-reference.md) — every public/internal endpoint, auth, tiers, status codes
+- [Database schemas](docs/database-schemas.md) — per-service tables, Redis keys, ES index, MinIO buckets
+- [Diagrams](docs/diagrams/) — use-case, activity, class, object, sequence, ER/state, C4/topology
 
-# Node.js service
-cd src/Services/CartService
-npm install
-npm run dev
-```
-
-## Monitoring
-
-Start the monitoring stack:
-
-```bash
-make up-monitoring
-```
-
-| Tool | URL | Default Credentials |
-|------|-----|-------------------|
-| **Prometheus** | http://localhost:9090 | — |
-| **Grafana** | http://localhost:3001 | admin / admin |
-| **Alertmanager** | http://localhost:9093 | — |
-| **RabbitMQ UI** | http://localhost:15672 | guest / guest |
-| **MinIO Console** | http://localhost:9001 | minioadmin / minioadmin |
-
-### Available Metrics (per service)
-
-- `http_requests_total` — Request count by method, route, status
-- `http_requests_duration_seconds` — Latency histogram (p50/p95/p99)
-- Default Node.js/ASP.NET metrics — CPU, memory, event loop, GC
-
-### Grafana Dashboards
-
-Dashboards are auto-provisioned in `monitoring/grafana/dashboards/`. After starting the stack, open Grafana and look for the **E-Commerce Services** dashboard.
-
-## CI/CD
-
-The pipeline runs on every push and pull request:
-
-| Trigger | Actions |
-|---------|---------|
-| Push to any branch | Lint + test the changed service |
-| PR to `main` | Full test suite for all services |
-| Merge to `main` | Build Docker images, push to GHCR, deploy to production |
-
-Secrets required in GitHub:
-
-| Secret | Description |
-|--------|-------------|
-| `SSH_PRIVATE_KEY` | SSH key for production server |
-| `SSH_USER` | SSH username |
-| `SSH_HOST` | Production server IP |
-
-## Deployment
-
-```bash
-# Manual deploy to VPS
-./deploy.sh <server-ip> <ssh-user>
-```
-
-Or push to `main` and let GitHub Actions handle it.
-
-## API Endpoints
-
-### Auth (`/api/auth/*`)
-
-| Method | Endpoint | Auth | Description |
-|--------|----------|------|-------------|
-| POST | `/api/auth/register` | Public | Register with email + password |
-| POST | `/api/auth/login` | Public | Login, returns JWT + refresh token |
-| POST | `/api/auth/refresh` | Cookie | Rotate refresh token |
-| POST | `/api/auth/logout` | JWT | Revoke refresh token |
-| POST | `/api/auth/logout-all` | JWT | Revoke all refresh tokens |
-| POST | `/api/auth/verify-otp` | Public | Verify email with OTP |
-| POST | `/api/auth/resend-otp` | Public | Resend verification OTP |
-| POST | `/api/auth/forgot-password` | Public | Request password reset |
-| POST | `/api/auth/reset-password` | Public | Reset password with token |
-
-### User (`/api/users/*`)
-
-| Method | Endpoint | Auth | Description |
-|--------|----------|------|-------------|
-| GET | `/api/users/me` | JWT | Get profile |
-| PUT | `/api/users/me` | JWT | Update profile |
-| POST | `/api/users/me/addresses` | JWT | Add address |
-| PUT | `/api/users/me/addresses/:id` | JWT | Update address |
-| DELETE | `/api/users/me/addresses/:id` | JWT | Delete address |
-
-### Products (`/api/products/*`)
-
-| Method | Endpoint | Auth | Description |
-|--------|----------|------|-------------|
-| GET | `/api/products` | Public | Browse with filters & pagination |
-| GET | `/api/products/:slug` | Public | Product details |
-| GET | `/api/categories` | Public | Category tree |
-
-### Cart (`/api/cart/*`)
-
-| Method | Endpoint | Auth | Description |
-|--------|----------|------|-------------|
-| GET | `/api/cart` | JWT | View cart |
-| POST | `/api/cart/items` | JWT | Add item |
-| PUT | `/api/cart/items/:variant_id` | JWT | Update quantity |
-| DELETE | `/api/cart/items/:variant_id` | JWT | Remove item |
-| DELETE | `/api/cart` | JWT | Clear cart |
-
-### Orders (`/api/orders/*`)
-
-| Method | Endpoint | Auth | Description |
-|--------|----------|------|-------------|
-| POST | `/api/orders` | JWT | Place order |
-| GET | `/api/orders` | JWT | Order history |
-| GET | `/api/orders/:id` | JWT | Order detail |
-
-### Search (`/api/search/*`)
-
-| Method | Endpoint | Auth | Description |
-|--------|----------|------|-------------|
-| GET | `/api/search?q=` | Public | Full-text search |
-| GET | `/api/search/suggest?q=` | Public | Autocomplete |
-
-### Media (`/api/media/*`)
-
-| Method | Endpoint | Auth | Description |
-|--------|----------|------|-------------|
-| POST | `/api/media/upload` | Admin | Upload image |
-| GET | `/api/media/signed-url?key=` | JWT | Get signed URL |
-
-### Admin (`/api/admin/*`)
-
-| Method | Endpoint | Auth | Description |
-|--------|----------|------|-------------|
-| GET | `/api/admin/users` | Admin | List users |
-| PUT | `/api/admin/users/:id/status` | Admin | Ban/activate user |
-| POST | `/api/admin/products` | Admin | Create product |
-| PUT | `/api/admin/products/:id` | Admin | Update product |
-| DELETE | `/api/admin/products/:id` | Admin | Soft delete product |
-| POST | `/api/admin/products/:id/publish` | Admin | Publish product |
-| GET | `/api/admin/orders` | Admin | List all orders |
-| PUT | `/api/admin/orders/:id/status` | Admin | Update order status |
-| GET | `/api/admin/categories` | Admin | List categories |
-| POST | `/api/admin/categories` | Admin | Create category |
-| PUT | `/api/admin/categories/:id` | Admin | Update category |
-| DELETE | `/api/admin/categories/:id` | Admin | Delete category |
-| POST | `/api/admin/search/reindex` | Admin | Rebuild search index |
-
-### Health
-
-| Method | Endpoint | Description |
-|--------|----------|-------------|
-| GET | `/health` | Gateway health with service statuses |
-
-## Project Structure
-
-```
-├── .env.example          # Environment template
-├── docker-compose.yml    # All services + infrastructure
-├── docker-compose.override.yml   # Dev hot-reload volumes
-├── docker-compose.monitoring.yml # Prometheus + Grafana
-├── docker-compose.prod.yml       # Production overrides
-├── Makefile              # Common commands
-├── deploy.sh             # Production deployment script
-├── scripts/
-│   ├── seed.sql          # SQL Server seed data
-│   └── seed.js           # Elasticsearch seed data
-├── monitoring/
-│   ├── prometheus/
-│   │   ├── prometheus.yml
-│   │   └── alert-rules.yml
-│   └── grafana/
-│       ├── datasources/
-│       │   └── prometheus.yml
-│       └── dashboards/
-│           └── ecommerce-services.json
-└── src/
-    ├── ApiGateway/           # Node.js — port 3000
-    └── Services/
-        ├── AuthService/      # ASP.NET Core — port 5001
-        ├── UserService/      # ASP.NET Core — port 5002
-        ├── ProductService/   # ASP.NET Core — port 5003
-        ├── OrderService/     # ASP.NET Core — port 5004
-        ├── PaymentService/   # ASP.NET Core — port 5005
-        ├── CartService/      # Node.js — port 5006
-        ├── SearchService/    # Node.js — port 5007
-        ├── MediaService/     # Node.js — port 5008
-        └── NotificationService/  # Node.js — no public port
-```
-
-## Service Ports
-
-| Service | Internal Port | External Port |
-|---------|---------------|---------------|
-| API Gateway | 3000 | 3000 |
-| Auth Service | 80 | 5001 |
-| User Service | 80 | 5002 |
-| Product Service | 80 | 5003 |
-| Order Service | 80 | 5004 |
-| Payment Service | 80 | 5005 |
-| Cart Service | 3000 | 5006 |
-| Search Service | 3000 | 5007 |
-| Media Service | 3000 | 5008 |
-| SQL Server | 1433 | 1433 |
-| Redis | 6379 | 6379 |
-| Elasticsearch | 9200 | 9200 |
-| RabbitMQ | 5672 / 15672 | 5672 / 15672 |
-| MinIO | 9000 / 9001 | 9000 / 9001 |
-| Prometheus | 9090 | 9090 |
-| Grafana | 3000 | 3001 |
-| Alertmanager | 9093 | 9093 |
+Demo accounts (from `scripts/seed.sql`): `admin@example.com` / `Admin123!`,
+`customer@example.com` / `Customer123!`.
