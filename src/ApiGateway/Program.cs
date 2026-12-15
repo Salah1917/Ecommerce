@@ -15,6 +15,9 @@ var builder = WebApplication.CreateBuilder(args);
 
 builder.Services.AddEcommerceJwtAuthentication(builder.Configuration);
 
+builder.Services.AddEndpointsApiExplorer();
+builder.Services.AddSwaggerGen();
+
 builder.Services.Configure<GatewayServicesOptions>(
     builder.Configuration.GetSection(GatewayServicesOptions.SectionName));
 builder.Services.Configure<GatewayRateLimitOptions>(
@@ -113,6 +116,12 @@ builder.Services
     });
 
 var app = builder.Build();
+
+if (app.Environment.IsDevelopment())
+{
+    app.UseSwagger();
+    app.UseSwaggerUI();
+}
 
 app.UseMiddleware<RequestIdMiddleware>();
 app.UseMiddleware<GatewayRequestLoggingMiddleware>();
