@@ -13,13 +13,16 @@ public sealed class SearchManager
 {
     private readonly IProductSearchIndex _index;
     private readonly ElasticsearchOptions _options;
+    private readonly ILogger<SearchManager> _logger;
 
     public SearchManager(
         IProductSearchIndex index,
-        IOptions<ElasticsearchOptions> options)
+        IOptions<ElasticsearchOptions> options,
+        ILogger<SearchManager> logger)
     {
         _index = index;
         _options = options.Value;
+        _logger = logger;
     }
 
     public async Task<SearchResponse> SearchAsync(
@@ -36,6 +39,11 @@ public sealed class SearchManager
                 query.Text, 5, cancellationToken);
 
             suggestions.AddRange(fallback.Select(item => item.Name));
+
+            // The raw query text is user input and is not logged.
+            _logger.LogInformation(
+                "Search returned no hits; loaded {SuggestionCount} fallback suggestion(s)",
+                suggestions.Count);
         }
 
         return new SearchResponse(

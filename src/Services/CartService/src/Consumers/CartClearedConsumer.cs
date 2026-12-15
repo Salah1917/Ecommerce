@@ -1,5 +1,6 @@
 using CartService.Api.Services;
 using Ecommerce.Contracts.Events;
+using Ecommerce.ServiceDefaults.Observability;
 using MassTransit;
 
 namespace CartService.Api.Consumers;
@@ -20,10 +21,13 @@ public sealed class CartClearedConsumer : IConsumer<CartCleared>
 
     public async Task Consume(ConsumeContext<CartCleared> context)
     {
+        using var scope = context.BeginConsumerScope(_logger);
+
         await _cart.ClearForEventAsync(context.Message.UserId, context.CancellationToken);
 
         _logger.LogInformation(
-            "Consumed CartCleared for user {UserId} (order {OrderId})",
+            "Consumed {EventType} for user {UserId} (order {OrderId})",
+            nameof(CartCleared),
             context.Message.UserId,
             context.Message.OrderId);
     }

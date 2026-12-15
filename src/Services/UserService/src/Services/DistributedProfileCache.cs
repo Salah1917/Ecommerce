@@ -7,6 +7,9 @@ namespace UserService.Api.Services;
 
 /// <summary>
 /// Redis-backed profile cache. Entries expire after 30 seconds by default.
+/// Cache failures degrade to the database (reads return <c>null</c>, writes
+/// are dropped with a warning) instead of failing profile requests. The
+/// cached payload itself (which contains personal data) is never logged.
 /// </summary>
 public sealed class DistributedProfileCache : IProfileCache
 {
@@ -17,13 +20,16 @@ public sealed class DistributedProfileCache : IProfileCache
     };
 
     private readonly IDistributedCache _cache;
+    private readonly ILogger<DistributedProfileCache> _logger;
     private readonly TimeSpan _lifetime;
 
     public DistributedProfileCache(
         IDistributedCache cache,
-        IConfiguration configuration)
+        IConfiguration configuration,
+        ILogger<DistributedProfileCache> logger)
     {
         _cache = cache;
+        _logger = logger;
         _lifetime = TimeSpan.FromSeconds(
             configuration.GetValue("Cache:ProfileSeconds", 30));
     }
@@ -32,26 +38,63 @@ public sealed class DistributedProfileCache : IProfileCache
         Guid userId,
         CancellationToken cancellationToken)
     {
-        var json = await _cache.GetStringAsync(Key(userId), cancellationToken);
-        return json is null ? null : JsonSerializer.Deserialize<ProfileResponse>(json, Json);
+        try
+        {
+            var json = await _cache.GetStringAsync(Key(userId), cancellationToken);
+            return json is null ? null : JsonSerializer.Deserialize<ProfileResponse>(json, Json);
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException ||
+            !cancellationToken.IsCancellationRequested)
+        {
+            _logger.LogWarning(
+                exception,
+                "Profile cache get failed for user {UserId}; falling back to database",
+                userId);
+
+            return null;
+        }
     }
 
-    public Task SetAsync(
+    public async Task SetAsync(
         Guid userId,
         ProfileResponse profile,
         CancellationToken cancellationToken)
     {
-        var json = JsonSerializer.Serialize(profile, Json);
+        try
+        {
+            var json = JsonSerializer.Serialize(profile, Json);
 
-        return _cache.SetStringAsync(
-            Key(userId),
-            json,
-            new DistributedCacheEntryOptions { AbsoluteExpirationRelativeToNow = _lifetime },
-            cancellationToken);
+            await _cache.SetStringAsync(
+                Key(userId),
+                json,
+                new DistributedCacheEntryOptions { AbsoluteExpirationRelativeToNow = _lifetime },
+                cancellationToken);
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException ||
+            !cancellationToken.IsCancellationRequested)
+        {
+            _logger.LogWarning(
+                exception,
+                "Profile cache set failed for user {UserId}; entry not cached",
+                userId);
+        }
     }
 
-    public Task RemoveAsync(Guid userId, CancellationToken cancellationToken) =>
-        _cache.RemoveAsync(Key(userId), cancellationToken);
+    public async Task RemoveAsync(Guid userId, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await _cache.RemoveAsync(Key(userId), cancellationToken);
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException ||
+            !cancellationToken.IsCancellationRequested)
+        {
+            _logger.LogWarning(
+                exception,
+                "Profile cache eviction failed for user {UserId}; stale entry may be served until it expires",
+                userId);
+        }
+    }
 
     private static string Key(Guid userId) => $"user:profile:{userId:N}";
 }

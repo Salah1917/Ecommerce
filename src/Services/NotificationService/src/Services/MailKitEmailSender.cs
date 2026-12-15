@@ -63,10 +63,10 @@ public sealed class MailKitEmailSender : IEmailSender
             new SmtpSendRequest(mime), cancellationToken);
         await client.DisconnectAsync(quit: true, cancellationToken);
 
+        // The recipient address is PII and is intentionally not logged.
         _logger.LogInformation(
-            "Sent notification email {MessageId} to {Recipient}",
-            mime.MessageId,
-            message.To);
+            "Sent notification email {MessageId}",
+            mime.MessageId);
 
         return mime.MessageId;
     }

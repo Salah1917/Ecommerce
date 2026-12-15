@@ -318,6 +318,8 @@ public sealed class ProductManager
 
         await _cache.BumpVersionAsync(cancellationToken);
 
+        _logger.LogInformation("Updated product {ProductId}", product.Id);
+
         var updated = await LoadDetailAsync(p => p.Id == product.Id, cancellationToken);
 
         return ServiceResult<ProductDetailResponse>.Ok(ToDetail(updated!));

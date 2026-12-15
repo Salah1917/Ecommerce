@@ -1,4 +1,5 @@
 using Ecommerce.Contracts.Events;
+using Ecommerce.ServiceDefaults.Observability;
 using MassTransit;
 using Microsoft.EntityFrameworkCore;
 using UserService.Api.Data;
@@ -28,10 +29,17 @@ public sealed class UserRegisteredConsumer : IConsumer<UserRegistered>
 
     public async Task Consume(ConsumeContext<UserRegistered> context)
     {
+        using var scope = context.BeginConsumerScope(_logger);
+
         var message = context.Message;
 
         if (await _db.Users.AnyAsync(user => user.Id == message.UserId))
         {
+            _logger.LogDebug(
+                "Duplicate {EventType} for user {UserId} ignored",
+                nameof(UserRegistered),
+                message.UserId);
+
             return;
         }
 
@@ -52,6 +60,12 @@ public sealed class UserRegisteredConsumer : IConsumer<UserRegistered>
         {
             await _db.SaveChangesAsync();
             await _cache.RemoveAsync(message.UserId, CancellationToken.None);
+
+            // The email/full name carried by the event are not logged.
+            _logger.LogInformation(
+                "Consumed {EventType}; created profile for user {UserId}",
+                nameof(UserRegistered),
+                message.UserId);
         }
         catch (DbUpdateException)
         {

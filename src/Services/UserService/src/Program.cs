@@ -58,7 +58,8 @@ builder.Services.AddHttpClient<IAuthTokenRevoker, AuthTokenRevoker>((provider, c
         client.DefaultRequestHeaders.TryAddWithoutValidation(
             internalApi.HeaderName, internalApi.Key);
     }
-});
+})
+.AddCorrelationIdPropagation();
 
 builder.AddEcommerceMassTransit(bus =>
 {

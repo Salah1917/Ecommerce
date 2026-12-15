@@ -65,7 +65,9 @@ public sealed class NotificationManager
             message.UserId,
             message.Email,
             NotificationTemplates.Otp(message),
-            eventId ?? $"otp_requested:{message.UserId:N}:{message.OtpCode}",
+            // The fallback key must never embed the OTP code itself: it is
+            // persisted and logged as the idempotency key.
+            eventId ?? $"otp_requested:{message.UserId:N}:{message.ExpiresAt:O}",
             cancellationToken);
     }
 
@@ -82,7 +84,8 @@ public sealed class NotificationManager
             message.UserId,
             message.Email,
             NotificationTemplates.PasswordReset(message),
-            eventId ?? $"password_reset:{message.UserId:N}:{message.ResetToken}",
+            // As above: never embed the reset token in an idempotency key.
+            eventId ?? $"password_reset:{message.UserId:N}:{message.ExpiresAt:O}",
             cancellationToken);
     }
 
@@ -263,6 +266,13 @@ public sealed class NotificationManager
             log.Error = null;
 
             await _db.SaveChangesAsync(cancellationToken);
+
+            // Recipient/subject are deliberately omitted: addresses are PII
+            // and subjects can embed codes or personal data.
+            _logger.LogInformation(
+                "Sent {NotificationType} notification for user {UserId}",
+                notificationType,
+                userId);
 
             return true;
         }

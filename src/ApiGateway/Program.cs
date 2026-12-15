@@ -4,6 +4,7 @@ using ApiGateway.Middleware;
 using ApiGateway.Proxy;
 using ApiGateway.RateLimiting;
 using Ecommerce.ServiceDefaults.Extensions;
+using Ecommerce.ServiceDefaults.Observability;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Cors.Infrastructure;
 using Microsoft.Extensions.Options;
@@ -14,6 +15,14 @@ using Yarp.ReverseProxy.Transforms;
 var builder = WebApplication.CreateBuilder(args);
 
 builder.Services.AddEcommerceJwtAuthentication(builder.Configuration);
+
+// Shared observability: unhandled exceptions are logged once and mapped to
+// ProblemDetails (see LoggingExceptionHandler), and the correlation-id
+// handler propagates X-Request-Id to downstream probes/clients.
+builder.Services.AddProblemDetails();
+builder.Services.AddExceptionHandler<LoggingExceptionHandler>();
+builder.Services.AddHttpContextAccessor();
+builder.Services.AddTransient<CorrelationIdHandler>();
 
 builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen();
@@ -65,7 +74,8 @@ else
 builder.Services.AddHttpClient(GatewayHealthProbe.HttpClientName, client =>
 {
     client.Timeout = TimeSpan.FromSeconds(2);
-});
+})
+.AddCorrelationIdPropagation();
 
 builder.Services.AddSingleton<IGatewayHealthProbe, GatewayHealthProbe>();
 
@@ -117,6 +127,11 @@ builder.Services
 
 var app = builder.Build();
 
+// Never log the Redis URL itself: it can embed credentials.
+app.Logger.LogInformation(
+    "Gateway rate limiting backed by {RateLimitStore}",
+    useInMemoryStore ? "in-memory store" : "Redis");
+
 if (app.Environment.IsDevelopment())
 {
     app.UseSwagger();
@@ -124,6 +139,7 @@ if (app.Environment.IsDevelopment())
 }
 
 app.UseMiddleware<RequestIdMiddleware>();
+app.UseExceptionHandler();
 app.UseMiddleware<GatewayRequestLoggingMiddleware>();
 app.UseRouting();
 app.UseCors(GatewayCorsPolicy.Name);
