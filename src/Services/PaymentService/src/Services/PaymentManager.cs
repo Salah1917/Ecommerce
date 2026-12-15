@@ -440,7 +440,14 @@ public sealed class PaymentManager
             return;
         }
 
-        foreach (var refundEnvelope in envelope.Refunds)
+        foreach (var refundEnvelope in envelope.Refunds.Count > 0
+                     ? envelope.Refunds
+                     : payment.Refunds
+                         .Where(item => item.Status == RefundStatus.Pending &&
+                             !string.IsNullOrWhiteSpace(item.ProviderRefundId))
+                         .Select(item => new StripeRefundEnvelope(
+                             item.ProviderRefundId!, item.Amount, item.Currency))
+                         .ToList())
         {
             var refund = payment.Refunds.FirstOrDefault(
                 item => item.ProviderRefundId == refundEnvelope.RefundId);

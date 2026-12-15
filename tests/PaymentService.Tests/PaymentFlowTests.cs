@@ -452,6 +452,41 @@ public sealed class PaymentFlowTests
         Assert.Equal(PaymentStatus.Succeeded, payment!.Status);
     }
 
+    [Fact]
+    public async Task Refund_completes_even_when_webhook_omits_refund_list()
+    {
+        using var factory = new PaymentApiFactory();
+        var client = new PaymentTestClient(factory);
+        var (orderId, intentId) = await InitiateAsync(factory, client, 55m);
+
+        await SucceedAsync(client, factory, intentId, 55m, "evt_paid_unexpanded");
+
+        var refund = await client.RefundAsync(new
+        {
+            payment_intent_id = intentId
+        });
+
+        Assert.Equal(HttpStatusCode.OK, refund.StatusCode);
+
+        factory.Verifier.NextEvent = new StripeEventEnvelope(
+            "evt_refunded_unexpanded",
+            "charge.refunded",
+            intentId,
+            55m,
+            "usd",
+            null,
+            []);
+
+        await client.PostWebhookAsync(
+            new { id = "evt_refunded_unexpanded", type = "charge.refunded" },
+            FakeStripeWebhookVerifier.ValidSignature);
+
+        var payment = await FindPaymentAsync(factory, orderId);
+
+        Assert.Equal(PaymentStatus.Refunded, payment!.Status);
+        Assert.Single(factory.Publisher.MessagesOf<PaymentRefunded>());
+    }
+
     private static async Task<(Guid OrderId, string IntentId)> InitiateAsync(
         PaymentApiFactory factory,
         PaymentTestClient client,
