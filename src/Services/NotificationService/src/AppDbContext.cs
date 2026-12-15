@@ -1,6 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 
-namespace UserService.Api;
+namespace NotificationService.Api;
 
 public class AppDbContext : DbContext
 {

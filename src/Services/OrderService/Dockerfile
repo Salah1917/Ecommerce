@@ -1,24 +1,24 @@
-# Stage 1: Build Setup
-FROM mcr.microsoft.com/dotnet/sdk:8.0 AS build
+# syntax=docker/dockerfile:1
+
+FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
 WORKDIR /src
-COPY *.sln ./
 
-# Copy the project file from the inner src directory
-COPY src/*.csproj ./src/
-COPY nuget.config ./
-RUN dotnet restore ./src/*.csproj
+COPY Directory.Build.props Directory.Packages.props global.json NuGet.config ./
+COPY src/BuildingBlocks ./src/BuildingBlocks
+COPY src/Services/OrderService ./src/Services/OrderService
 
-# Copy all remaining source files
-COPY src/ ./src/
+RUN dotnet restore src/Services/OrderService/src/OrderService.Api.csproj
+RUN dotnet publish src/Services/OrderService/src/OrderService.Api.csproj \
+    -c Release -o /app/publish /p:UseAppHost=false
 
-# Change context directly into the project folder to build it cleanly
-WORKDIR /src/src
-RUN dotnet publish *.csproj -c Release -o /app/publish /p:UseAppHost=false
-
-# Stage 2: Clean Runtime environment
-FROM mcr.microsoft.com/dotnet/aspnet:8.0 AS runtime
+FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS runtime
 WORKDIR /app
+
+ENV ASPNETCORE_URLS=http://+:8080 \
+    DOTNET_RUNNING_IN_CONTAINER=true
+
+EXPOSE 8080
+
 COPY --from=build /app/publish .
 
-# 👇 FIXED: Points to your exact output binary name
 ENTRYPOINT ["dotnet", "OrderService.Api.dll"]

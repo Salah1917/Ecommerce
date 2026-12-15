@@ -1,1 +1,32 @@
-node_modules
+# Build artifacts
+**/bin/
+**/obj/
+**/TestResults/
+**/coverage/
+
+# Source control and IDE
+.git/
+.gitignore
+.vs/
+.vscode/
+.idea/
+
+# Archived Node.js services (kept in the repo for parity checks, never built)
+legacy/
+
+# Repository-level tooling and docs
+.github/
+monitoring/
+scripts/
+*.md
+*.log
+docker-compose*.yml
+Dockerfile*
+.dockerignore
+Makefile
+deploy.sh
+.env
+.env.*
+
+# Node leftovers
+**/node_modules/

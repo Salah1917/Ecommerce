@@ -1,20 +1,20 @@
+using Ecommerce.ServiceDefaults.Extensions;
 using Microsoft.EntityFrameworkCore;
-using RabbitMQ.Client;
-using Stripe;
-using Prometheus;
 using PaymentService.Api;
+using Stripe;
 
 var builder = WebApplication.CreateBuilder(args);
 
-builder.Services.AddControllers();
+builder.AddEcommerceServiceDefaults("payment-service");
+
 builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen();
+builder.Services.AddEcommerceJwtAuthentication(builder.Configuration);
 
 builder.Services.AddDbContext<AppDbContext>(options =>
     options.UseSqlServer(builder.Configuration.GetConnectionString("DefaultConnection")));
 
-builder.Services.AddSingleton<IConnectionFactory>(
-    new ConnectionFactory { Uri = new Uri(builder.Configuration["RabbitMQ:Url"]!) });
+builder.AddEcommerceMassTransit();
 
 StripeConfiguration.ApiKey = builder.Configuration["Stripe:SecretKey"];
 
@@ -26,8 +26,10 @@ if (app.Environment.IsDevelopment())
     app.UseSwaggerUI();
 }
 
+app.UseEcommerceObservability();
+app.UseAuthentication();
+app.UseAuthorization();
 app.MapControllers();
-app.UseHttpMetrics();
-app.MapMetrics();
+app.MapEcommerceServiceEndpoints();
 
 app.Run();
