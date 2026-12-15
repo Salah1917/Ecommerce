@@ -244,8 +244,7 @@ public sealed class StockManager
         Guid orderId,
         Guid reservationId,
         CancellationToken cancellationToken)
-    {
-        var reservation = await _db.StockReservations
+    {        var reservation = await _db.StockReservations
             .SingleOrDefaultAsync(item => item.Id == reservationId, cancellationToken);
 
         if (reservation is null || reservation.OrderId != orderId)
@@ -272,6 +271,52 @@ public sealed class StockManager
 
         _logger.LogInformation(
             "Committed stock reservation {ReservationId} for order {OrderId}",
+            reservation.Id,
+            orderId);
+
+        return ServiceResult<StockReservationResponse>.Ok(ToResponse(reservation));
+    }
+
+    /// <summary>
+    /// Returns stock for a committed reservation after a paid order is cancelled.
+    /// Active reservations must go through <see cref="ReleaseAsync"/> instead.
+    /// </summary>
+    public async Task<ServiceResult<StockReservationResponse>> RestockAsync(
+        Guid orderId,
+        Guid reservationId,
+        CancellationToken cancellationToken)
+    {
+        var reservation = await _db.StockReservations
+            .Include(item => item.Items)
+            .SingleOrDefaultAsync(item => item.Id == reservationId, cancellationToken);
+
+        if (reservation is null || reservation.OrderId != orderId)
+        {
+            return ServiceResult<StockReservationResponse>.Fail(
+                404, "Reservation not found.");
+        }
+
+        if (reservation.Status is StockReservationStatus.Released
+            or StockReservationStatus.Expired)
+        {
+            return ServiceResult<StockReservationResponse>.Ok(ToResponse(reservation));
+        }
+
+        if (reservation.Status != StockReservationStatus.Committed)
+        {
+            return ServiceResult<StockReservationResponse>.Fail(
+                409, "Only a committed reservation can be restocked.");
+        }
+
+        await ReturnStockAsync(reservation, cancellationToken);
+
+        reservation.Status = StockReservationStatus.Released;
+        reservation.UpdatedAt = DateTimeOffset.UtcNow;
+
+        await _db.SaveChangesAsync(cancellationToken);
+
+        _logger.LogInformation(
+            "Restocked committed reservation {ReservationId} for order {OrderId}",
             reservation.Id,
             orderId);
 

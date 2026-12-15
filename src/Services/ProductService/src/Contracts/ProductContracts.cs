@@ -162,6 +162,15 @@ public sealed class StockCommitRequest
     public Guid ReservationId { get; set; }
 }
 
+public sealed class StockRestockRequest
+{
+    [Required]
+    public Guid OrderId { get; set; }
+
+    [Required]
+    public Guid ReservationId { get; set; }
+}
+
 public sealed record ProductListItemResponse(
     Guid Id,
     string Name,

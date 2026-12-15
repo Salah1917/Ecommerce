@@ -71,6 +71,19 @@ public sealed class InternalProductsController : ControllerBase
             : Problem(statusCode: result.StatusCode, detail: result.Error);
     }
 
+    [HttpPost("stock/restock")]
+    public async Task<IActionResult> Restock(
+        [FromBody] StockRestockRequest request,
+        CancellationToken cancellationToken)
+    {
+        var result = await _stock.RestockAsync(
+            request.OrderId, request.ReservationId, cancellationToken);
+
+        return result.Succeeded
+            ? Ok(result.Value)
+            : Problem(statusCode: result.StatusCode, detail: result.Error);
+    }
+
     [HttpGet("variants")]
     public async Task<IActionResult> LookupVariants(
         [FromQuery] string? ids,
