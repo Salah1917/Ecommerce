@@ -1,0 +1,164 @@
+
+services:
+
+  # ── API Gateway ──
+  api-gateway:
+    image: ghcr.io/ibrahimsaad235/ecommerce/api-gateway:latest
+    ports:
+      - "80:3000"
+    restart: always
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+
+  # ── ASP.NET Core Services ──
+  auth-service:
+    ports:
+      - "127.0.0.1:5001:80"   # only localhost access
+    environment:
+      - ASPNETCORE_URLS=http://+:80
+    restart: always
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+
+  user-service:
+    ports:
+      - "127.0.0.1:5002:80"   # only localhost access
+    environment:
+      - ASPNETCORE_URLS=http://+:80
+    restart: always
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+
+  product-service:
+    ports:
+      - "127.0.0.1:5003:80"   # only localhost access
+    environment:
+      - ASPNETCORE_URLS=http://+:80
+    restart: always
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+
+  order-service:
+    ports:
+      - "127.0.0.1:5004:80"   # only localhost access
+    environment:
+      - ASPNETCORE_URLS=http://+:80
+    restart: always
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+
+  payment-service:
+    ports:
+      - "127.0.0.1:5005:80"   # only localhost access
+    environment:
+      - ASPNETCORE_URLS=http://+:80
+    restart: always
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+
+  # ── Node.js Services ──
+  cart-service:
+    ports:
+      - "127.0.0.1:5006:3000"  # map host port 5006 to container port 3000
+    environment:
+      - PORT=3000              # align with API Gateway target
+    restart: always
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+
+  notification-service:
+    # background worker, no ports needed
+    restart: always
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+
+  search-service:
+    ports:
+      - "127.0.0.1:5007:3000"  # map host port 5007 to container port 3000
+    environment:
+      - PORT=3000              # align with API Gateway target
+    restart: always
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+
+  media-service:
+    ports:
+      - "127.0.0.1:5008:3000"  # map host port 5008 to container port 3000
+    environment:
+      - PORT=3000              # align with API Gateway target
+    restart: always
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+
+  # ── Infrastructure ──
+  sqlserver:
+    restart: always
+    deploy:
+      resources:
+        limits:
+          memory: 2G
+
+  redis:
+    restart: always
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+
+  elasticsearch:
+    environment:
+      - ES_JAVA_OPTS=-Xms1g -Xmx1g
+    restart: always
+    deploy:
+      resources:
+        limits:
+          memory: 2G
+
+  rabbitmq:
+    restart: always
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+
+  minio:
+    restart: always
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+
+  # ── Monitoring (requires docker-compose.monitoring.yml) ──
+  prometheus:
+    restart: always
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+
+  grafana:
+    restart: always
+    deploy:
+      resources:
+        limits:
+          memory: 256M

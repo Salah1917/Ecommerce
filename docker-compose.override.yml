@@ -1,0 +1,30 @@
+services:
+  api-gateway:
+    volumes:
+      - ./src/ApiGateway/src:/app/src
+      - ./src/ApiGateway/package.json:/app/package.json
+    command: npm run dev
+
+  cart-service:
+    volumes:
+      - ./src/Services/CartService/src:/app/src
+      - ./src/Services/CartService/package.json:/app/package.json
+    command: npm run dev
+
+  notification-service:
+    volumes:
+      - ./src/Services/NotificationService/src:/app/src
+      - ./src/Services/NotificationService/package.json:/app/package.json
+    command: npm run dev
+
+  search-service:
+    volumes:
+      - ./src/Services/SearchService/src:/app/src
+      - ./src/Services/SearchService/package.json:/app/package.json
+    command: npm run dev
+  
+  media-service:
+    volumes:
+      - ./src/Services/MediaService/src:/app/src
+      - ./src/Services/MediaService/package.json:/app/package.json
+    command: npm run dev

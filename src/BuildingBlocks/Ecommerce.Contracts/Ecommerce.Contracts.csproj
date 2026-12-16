@@ -1,0 +1,8 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <RootNamespace>Ecommerce.Contracts</RootNamespace>
+    <AssemblyName>Ecommerce.Contracts</AssemblyName>
+  </PropertyGroup>
+
+</Project>
