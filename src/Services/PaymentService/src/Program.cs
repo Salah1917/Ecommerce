@@ -1,16 +1,40 @@
+using Ecommerce.ServiceDefaults.Extensions;
+using Microsoft.EntityFrameworkCore;
+using PaymentService.Api.Data;
+using PaymentService.Api.Services;
+
 var builder = WebApplication.CreateBuilder(args);
 
-builder.Services.AddControllers();
+var isTesting = builder.Environment.IsEnvironment("Testing");
+
+builder.AddEcommerceServiceDefaults("payment-service");
+
 builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen();
+builder.Services.AddEcommerceJwtAuthentication(builder.Configuration);
+builder.Services.AddEcommerceInternalApiKey(builder.Configuration);
 
-builder.Services.AddDbContext<AppDbContext>(options =>
+builder.Services.AddDbContext<PaymentDbContext>(options =>
     options.UseSqlServer(builder.Configuration.GetConnectionString("DefaultConnection")));
 
-builder.Services.AddSingleton<IConnectionFactory>(
-    new ConnectionFactory { Uri = new Uri(builder.Configuration["RabbitMQ:Url"]!) });
+builder.Services.Configure<StripeOptions>(
+    builder.Configuration.GetSection(StripeOptions.SectionName));
 
-StripeConfiguration.ApiKey = builder.Configuration["Stripe:SecretKey"];
+builder.Services.AddScoped<IStripeGateway, StripeGateway>();
+builder.Services.AddScoped<IStripeWebhookVerifier, StripeWebhookVerifier>();
+builder.Services.AddScoped<PaymentManager>();
+
+builder.Services
+    .AddHealthChecks()
+    .AddDbContextCheck<PaymentDbContext>("payment-db", tags: ["ready"]);
+
+builder.AddEcommerceMassTransit(bus =>
+{
+    if (!isTesting && builder.Configuration.GetValue("Messaging:UseOutbox", true))
+    {
+        bus.AddEcommerceEntityFrameworkOutbox<PaymentDbContext>();
+    }
+});
 
 var app = builder.Build();
 
@@ -20,6 +44,13 @@ if (app.Environment.IsDevelopment())
     app.UseSwaggerUI();
 }
 
+app.UseEcommerceObservability();
+app.UseAuthentication();
+app.UseAuthorization();
 app.MapControllers();
+app.MapEcommerceServiceEndpoints();
 
 app.Run();
+
+/// <summary>Exposed so integration tests can host the API with WebApplicationFactory.</summary>
+public partial class Program;
