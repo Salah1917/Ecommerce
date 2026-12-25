@@ -61,7 +61,7 @@ infra/
 │   ├── main.tf              # Module wiring
 │   └── providers.tf
 ├── ansible/                 # (optional) config management for VMs
-├── k3s/                    # (if self-managed) k3s install script
+├── k3s/                    # ( if self-managed) k3s install script
 └── README.md               # How to run terraform apply
 ```
 
