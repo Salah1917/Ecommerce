@@ -20,6 +20,10 @@ RFC 7807 `ProblemDetails` errors.
 | `src/BuildingBlocks/Ecommerce.ServiceDefaults/` | Shared JWT/internal-key auth, MassTransit/outbox setup, health checks, metrics |
 | `tests/` | One xUnit test project per service plus `ApiGateway.Tests` |
 | `scripts/` | `init-databases.sql`, `migrate-databases.sh`, `seed.sql`, `seed.sh` |
+| `docker-compose*.yml` | Local full stack (base), monitoring overlay, and production overlay |
+| `monitoring/` | Prometheus, Alertmanager, Grafana, Loki/Promtail, Jaeger configs |
+| `infra/`, `k8s/`, `gitops/` | Terraform/Ansible, Helm charts, ArgoCD manifests (work in progress) |
+| `DEVOPS/PLAN.md` | DevOps roadmap, status, and known fixes |
 | `docs/` | Requirements, architecture, API reference, database schemas, UML diagrams |
 | `legacy/node-services/` | Retired Node.js implementations (reference only) |
 
@@ -42,56 +46,90 @@ MailHog `1025`/`8025`.
 | Cart | `5006 → 8080` | Redis-backed carts (no SQL database) |
 | Search | `5007 → 8080` | Elasticsearch product index (no SQL database) |
 | Media | `5008 → 8080` | MinIO uploads, image renditions, signed URLs (no SQL database) |
-| Notification | internal only (`5009` in dev override) | SMTP email, preferences, delivery log |
+| Notification | internal only (no published host port) | SMTP email, preferences, delivery log |
 
-## Quickstart — running locally without Docker Compose orchestration
+## Quickstart — full stack with Docker Compose
 
-Infrastructure (SQL Server, Redis, RabbitMQ, Elasticsearch, MinIO) still runs
-in containers; the services themselves run on the host via `dotnet run`.
-Connection strings in `appsettings.json` use Compose hostnames, so override
-them with `Section__Key` environment variables pointing at `localhost`.
+Prerequisites: Docker with Compose v2 (Docker Desktop, or Docker Engine + Compose
+plugin). The stack builds all 10 service images locally and starts the backing
+stores (SQL Server, Redis, RabbitMQ, Elasticsearch, MinIO, MailHog).
 
 ```bash
-# 0. Prerequisites: .NET 10 SDK, Docker (for infra only)
+cp .env.example .env
+docker compose up -d --build                             # services + infra; db-init creates the six databases
+docker compose --profile tools run --rm migrate          # EF Core migrations (6 SQL-backed services)
+docker compose --profile tools run --rm seed-db          # demo identities (admin@example.com, customer@example.com)
+bash scripts/seed.sh                                     # demo catalog via the gateway admin API
+curl http://localhost:3000/health
+```
+
+The same flow is wrapped in `make up`, `make migrate`, `make seed-db`, and
+`make seed` (GNU make or Git Bash on Windows). Services do not auto-migrate;
+`db-init` runs `scripts/init-databases.sql` before the services start. The
+seeded catalog is created through the admin API so `ProductCreated` events feed
+the Search Service index.
+
+### Monitoring and tooling URLs
+
+Start the monitoring overlay with
+`docker compose -f docker-compose.yml -f docker-compose.monitoring.yml up -d`
+(or `make up-monitoring`). See [monitoring/README.md](monitoring/README.md).
+
+| Tool | URL | Default credentials / notes |
+|---|---|---|
+| API Gateway | http://localhost:3000 | Only public edge; `/health`, `/ready`, `/metrics` |
+| Prometheus | http://localhost:9090 | Scrapes all services on `:8080` + exporters |
+| Alertmanager | http://localhost:9093 | Routes dev alerts to MailHog |
+| Grafana | http://localhost:3001 | `admin` / `admin` (`GRAFANA_ADMIN_USER` / `GRAFANA_ADMIN_PASSWORD`) |
+| Jaeger UI | http://localhost:16686 | OTLP `4317`/`4318`; app OTel wiring is a P4 item |
+| Loki | http://localhost:3100 | Query logs collected by Promtail |
+| RabbitMQ UI | http://localhost:15672 | `guest` / `guest` in dev (AMQP `5672`) |
+| MinIO Console | http://localhost:9001 | `minioadmin` / `minioadmin` (API `9000`) |
+| MailHog UI | http://localhost:8025 | Captures notification + alert emails (SMTP `1025`) |
+| Elasticsearch | http://localhost:9200 | Single-node, security disabled for dev |
+
+Production overlay: `docker-compose.prod.yml` pulls
+`ghcr.io/<owner>/ecommerce/<service>:<tag>` images, publishes only the gateway
+on port `80`, and fails fast when required secrets are missing. Usage:
+`docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d` after
+setting real values in `.env` (see `.env.example`).
+
+## Quickstart — run services on host
+
+The services can also run on the host via `dotnet run` while infrastructure
+runs in Compose. `appsettings.json` uses Compose hostnames, so override them
+with `Section__Key` environment variables pointing at `localhost`.
+
+```bash
+# 0. Prerequisites: .NET 10 SDK + Docker
 dotnet --version            # 10.x
+cp .env.example .env
 
-# 1. Start infrastructure only
-docker run -d --name sqlserver -e ACCEPT_EULA=Y -e MSSQL_SA_PASSWORD='Your_password123' \
-  -p 1434:1433 mcr.microsoft.com/mssql/server:2022-latest
-docker run -d --name redis   -p 6379:6379 redis:7
-docker run -d --name rabbitmq -p 5672:5672 -p 15672:15672 rabbitmq:3-management
-docker run -d --name elasticsearch -p 9200:9200 \
-  -e discovery.type=single-node -e xpack.security.enabled=false \
-  docker.elastic.co/elasticsearch/elasticsearch:8.x
-docker run -d --name minio -p 9000:9000 -p 9001:9001 \
-  -e MINIO_ROOT_USER=minioadmin -e MINIO_ROOT_PASSWORD=minioadmin \
-  minio/minio server /data --console-address ":9001"
-
-# 2. Create the per-service databases, apply EF migrations, seed demos
-sqlcmd -S localhost,1434 -U sa -P 'Your_password123' -i scripts/init-databases.sql
+# 1. Start infrastructure only, create databases, apply migrations, seed identities
+docker compose up -d sqlserver redis rabbitmq elasticsearch minio mailhog
+docker compose run --rm db-init
 bash scripts/migrate-databases.sh
-sqlcmd -S localhost,1434 -U sa -P 'Your_password123' -d AuthDb -i scripts/seed.sql
+docker compose --profile tools run --rm seed-db
 
-# 3. Run a service (example: Auth on host port 5001)
+# 2. Run a service (example: Auth on host port 5001)
 cd src/Services/AuthService/src
 ConnectionStrings__DefaultConnection="Server=localhost,1434;Database=AuthDb;User Id=sa;Password=Your_password123;TrustServerCertificate=True;Encrypt=False" \
 Redis__Url="localhost:6379" RabbitMq__Host=localhost \
 ASPNETCORE_URLS="http://localhost:5001" dotnet run
 
-# 4. Run the remaining services the same way, then the gateway on :3000
+# 3. Run the remaining services the same way, then the gateway on :3000
 cd src/ApiGateway
 ASPNETCORE_URLS="http://localhost:3000" dotnet run
 curl http://localhost:3000/health
 ```
 
 Without overriding, `dotnet run` uses the development secrets in each
-`appsettings.json`. Seed the catalog (via the gateway admin API, so search
-indexing is fed by events) with `bash scripts/seed.sh` once the gateway and
-services are up.
+`appsettings.json`. Once the gateway and services are up, seed the catalog with
+`bash scripts/seed.sh`.
 
-> Full-stack container runs are owned by the DevOps hand-off in
-> [docs/architecture.md](docs/architecture.md#devops-hand-off-guide) — this
-> branch intentionally does not change any Compose/CI/monitoring files.
+> Infrastructure, CI, Helm, Terraform, and GitOps work — including known issues
+> and the hand-off contract — is tracked in [DEVOPS/PLAN.md](DEVOPS/PLAN.md) and
+> [docs/architecture.md](docs/architecture.md#devops-hand-off-guide).
 
 ## Build and test
 

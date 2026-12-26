@@ -72,14 +72,16 @@ downstream 5xx normalised to `502` with `ProblemDetails`. See
 
 ## DevOps Hand-off Guide
 
-> Reference for whoever owns Compose/CI/monitoring. This branch changes no
-> infra files; the table below is the contract they must satisfy.
+> Reference for whoever owns Compose/CI/monitoring. The baseline stack lives in
+> `docker-compose.yml`, `docker-compose.monitoring.yml`, and
+> `docker-compose.prod.yml`; monitoring configs are under `monitoring/`; the
+> table below is the contract those files satisfy.
 
 **Images & ports.** Every service container listens on `8080`. Gateway is the
 only edge entry: host `3000 → 8080`. Direct-debug host ports: auth 5001,
 user 5002, product 5003, order 5004, payment 5005, cart 5006, search 5007,
-media 5008 (all `→ 8080`); notification stays unpublished in prod (dev
-override `5009`). Infra: SQL Server `1434 → 1433`, Redis `6379`,
+media 5008 (all `→ 8080`); notification stays internal-only with no published
+host port. Infra: SQL Server `1434 → 1433`, Redis `6379`,
 RabbitMQ `5672` + UI `15672`, Elasticsearch `9200`, MinIO `9000` + console
 `9001`, MailHog `1025`/`8025`.
 
@@ -88,7 +90,7 @@ RabbitMQ `5672` + UI `15672`, Elasticsearch `9200`, MinIO `9000` + console
 Services do **not** auto-migrate — run `scripts/migrate-databases.sh` (or an
 equivalent one-shot `dotnet ef database update` per service) after creation.
 Elasticsearch: index `products_v1` aliased `products`. MinIO buckets created
-by MediaService on boot (`products`, plus `avatars`/`banners` reserved).
+by MediaService on boot (`products`, `avatars`, `banners`).
 
 **Required environment variables** (`Section__Key` naming). Shared:
 `ConnectionStrings__DefaultConnection` (per-service database),
@@ -99,16 +101,18 @@ by MediaService on boot (`products`, plus `avatars`/`banners` reserved).
 `Messaging__UseOutbox=true`. Gateway adds `Services__Auth|User|Product|Cart|Order|Payment|Notification|Search|Media`
 (base URLs), `RateLimiting__AuthPerMinute=30`, `RateLimiting__UserPerMinute=100`,
 `RateLimiting__AdminPerMinute=500`, `Cors__AllowedOrigins__0…`.
-Payment adds `Stripe__SecretKey`, `Stripe__WebhookSecret`,
-`Stripe__PublishableKey`. Notification adds `Smtp__Host/Port/Username/Password/From`.
-Search adds `Elasticsearch__Url`. Media adds `Minio__Endpoint/AccessKey/SecretKey`,
-`Media__Bucket=products`, `Media__MaxUploadBytes`.
+Payment adds `Stripe__SecretKey` and `Stripe__WebhookSecret`. Notification adds
+`Smtp__Host/Port/Username/Password/From/FromName/UseSsl/OpsRecipient`.
+Search adds `Elasticsearch__Url` and `Elasticsearch__ProductsIndex`. Media adds
+`Minio__Endpoint/AccessKey/SecretKey/ProductsBucket/AvatarsBucket/BannersBucket`
+and `Media__MaxUploadBytes`.
 
 **Health & readiness.** Every service exposes `GET /health` (self),
 `GET /ready` (dependencies), `GET /metrics` on `:8080`. The gateway's
-`/health` aggregates all nine downstreams. Compose healthchecks should poll
-`/health`; startup order: infra (healthy) → `db-init`/migrations → services →
-gateway. **Scraping**: Prometheus targets each service + gateway at `:8080`
+`/health` aggregates all nine downstreams. Compose healthchecks poll `/health`
+on the nine services and `/ready` on the gateway; startup order: infra
+(healthy) → `db-init`/migrations → services → gateway. **Scraping**: Prometheus
+targets each service + gateway at `:8080`
 with a `service` label; metric names are the prometheus-net defaults
 (`http_requests_received_total{code,method}`, `http_request_duration_seconds_bucket`,
 `process_working_set_bytes`, `process_cpu_seconds_total`, gateway

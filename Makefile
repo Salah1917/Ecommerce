@@ -1,58 +1,63 @@
-# Start all services
+# E-Commerce Platform — local Docker Compose helpers
+# Requires: Docker with Compose v2 and GNU make (or Git Bash make on Windows).
+
+COMPOSE ?= docker compose
+SERVICE ?=
+
+.PHONY: help up up-monitoring migrate seed-db seed down reset logs ps monitoring-urls config
+
+help: ## Show available targets
+	@echo "up               Build and start the full dev stack"
+	@echo "up-monitoring    Start the stack + monitoring overlay"
+	@echo "migrate          Apply EF Core migrations (tools profile)"
+	@echo "seed-db          Seed demo identities (tools profile)"
+	@echo "seed             Seed demo identities + catalog via gateway"
+	@echo "down             Stop and remove containers"
+	@echo "reset            down -v + fresh up --build (destroys data)"
+	@echo "logs             Follow logs (SERVICE=auth-service to filter)"
+	@echo "ps               List containers"
+	@echo "monitoring-urls  Print monitoring/UI URLs"
+	@echo "config           Validate and print the merged Compose config"
+
 up:
-	docker compose up -d
+	$(COMPOSE) up -d --build
 
-# Start with monitoring
 up-monitoring:
-	docker compose -f docker-compose.yml -f docker-compose.monitoring.yml up -d
+	$(COMPOSE) -f docker-compose.yml -f docker-compose.monitoring.yml up -d --build
 
-# Stop all
+migrate:
+	$(COMPOSE) --profile tools run --rm migrate
+
+seed-db:
+	$(COMPOSE) --profile tools run --rm seed-db
+
+seed: seed-db
+	bash scripts/seed.sh
+
 down:
-	docker compose down
+	$(COMPOSE) down
 
-# Rebuild and start
-rebuild:
-	docker compose build
-	docker compose up -d
+reset:
+	$(COMPOSE) down -v
+	$(COMPOSE) up -d --build
 
-# Tail logs
 logs:
-	docker compose logs -f
+	$(COMPOSE) logs -f --tail=100 $(SERVICE)
 
-# List running services
 ps:
-	docker compose ps
+	$(COMPOSE) ps
 
-# Seed databases
-seed:
-	@echo "Seeding SQL Server..."
-	docker compose exec sqlserver /opt/mssql-tools/bin/sqlcmd -S localhost -U sa -P $$(grep SQL_SERVER_SA_PASSWORD .env | cut -d= -f2) -d EcommerceDb -i /scripts/seed.sql
-	@echo "Seeding Elasticsearch..."
-	docker compose exec search-service node /app/scripts/seed.js
-
-# Full clean restart
-reset: down
-	docker compose down -v
-	docker compose up -d
-
-# Monitoring URLs
 monitoring-urls:
-	@echo "Prometheus: http://localhost:${PROMETHEUS_PORT:-9090}"
-	@echo "Grafana:    http://localhost:${GRAFANA_PORT:-3001} (admin:admin)"
-	@echo "RabbitMQ:   http://localhost:15672 (guest:guest)"
-	@echo "MinIO:      http://localhost:9001 (minioadmin:minioadmin)"
+	@echo "Gateway:        http://localhost:3000"
+	@echo "Prometheus:     http://localhost:9090"
+	@echo "Alertmanager:   http://localhost:9093"
+	@echo "Grafana:        http://localhost:3001 (admin / admin by default)"
+	@echo "Jaeger UI:      http://localhost:16686"
+	@echo "Loki:           http://localhost:3100"
+	@echo "RabbitMQ UI:    http://localhost:15672 (guest / guest)"
+	@echo "MinIO Console:  http://localhost:9001 (minioadmin / minioadmin)"
+	@echo "MailHog UI:     http://localhost:8025"
+	@echo "Elasticsearch:  http://localhost:9200"
 
-metrics-build:  ## Rebuild all service images with Prometheus metrics support
-	docker compose build
-	docker compose up -d
-	@echo "Metrics available at:"
-	@echo "  Gateway:      http://localhost:3000/metrics"
-	@echo "  Auth:         http://localhost:5001/metrics"
-	@echo "  User:         http://localhost:5002/metrics"
-	@echo "  Product:      http://localhost:5003/metrics"
-	@echo "  Order:        http://localhost:5004/metrics"
-	@echo "  Payment:      http://localhost:5005/metrics"
-	@echo "  Cart:         http://localhost:5006/metrics"
-	@echo "  Search:       http://localhost:5007/metrics"
-	@echo "  Media:        http://localhost:5008/metrics"
-	@echo "  Notification: http://localhost:9468/metrics"
+config:
+	$(COMPOSE) config

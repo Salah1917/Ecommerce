@@ -1,285 +1,569 @@
-version: '3.8'
+# E-Commerce Platform — local/dev full stack (.NET 10 services + infrastructure)
+#
+# Usage:
+#   cp .env.example .env
+#   docker compose up -d --build
+#   docker compose --profile tools run --rm migrate
+#   docker compose --profile tools run --rm seed-db   # after migrate
+#   bash scripts/seed.sh                              # catalog via admin API
+#
+# Every service listens on :8080 inside the container. Host ports 5001-5008
+# are bound to 127.0.0.1 for direct debugging; the gateway is the edge on :3000.
+# The monitoring stack lives in docker-compose.monitoring.yml.
+# Production overlay lives in docker-compose.prod.yml.
 
-networks:
-  app-network:
-    driver: bridge
-  ecommerce-net:
-    driver: bridge
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
 
-volumes:
-  sqlserver_data:
-  redis_data:
-  es_data:
-  rabbitmq_data:
-  minio_data:
-  prometheus_data:
-  grafana_data:
+x-jwt-env: &jwt-env
+  Jwt__Secret: ${JWT_SECRET:-local-development-secret-change-me-at-least-32-characters}
+  Jwt__Issuer: ${JWT_ISSUER:-ecommerce-auth}
+  Jwt__Audience: ${JWT_AUDIENCE:-ecommerce-api}
+
+x-internal-env: &internal-env
+  InternalApi__Key: ${INTERNAL_API_KEY:-local-development-internal-key-change-me}
+
+x-rabbit-env: &rabbit-env
+  RabbitMq__Host: rabbitmq
+  RabbitMq__Port: "5672"
+  RabbitMq__VirtualHost: "/"
+  RabbitMq__Username: ${RABBITMQ_USER:-guest}
+  RabbitMq__Password: ${RABBITMQ_PASS:-guest}
+
+x-redis-env: &redis-env
+  Redis__Url: redis:6379
 
 services:
 
-  # ── API Gateway ──
+  # ── API Gateway (YARP) ──
   api-gateway:
-    container_name: api-gateway
     build:
-      context: ./src/ApiGateway
-      dockerfile: Dockerfile
-    ports:
-      - "${PORT}:${PORT}"
+      context: .
+      dockerfile: src/ApiGateway/Dockerfile
+    image: ecommerce/api-gateway:local
+    container_name: api-gateway
+    restart: unless-stopped
     environment:
-      - NODE_ENV=${NODE_ENV}
-      - PORT=${PORT}
-      - CORS_ORIGINS=${CORS_ORIGINS}
-    networks:
-      - ecommerce-net
+      <<: [*jwt-env, *redis-env]
+      ASPNETCORE_ENVIRONMENT: ${ASPNETCORE_ENVIRONMENT:-Development}
+      ASPNETCORE_URLS: http://+:8080
+      Services__Auth: http://auth-service:8080
+      Services__User: http://user-service:8080
+      Services__Product: http://product-service:8080
+      Services__Cart: http://cart-service:8080
+      Services__Order: http://order-service:8080
+      Services__Payment: http://payment-service:8080
+      Services__Notification: http://notification-service:8080
+      Services__Search: http://search-service:8080
+      Services__Media: http://media-service:8080
+      RateLimiting__AuthPerMinute: "30"
+      RateLimiting__UserPerMinute: "100"
+      RateLimiting__AdminPerMinute: "500"
+      RateLimiting__PublicPerMinute: "100"
+      RateLimiting__WindowSeconds: "60"
+      Cors__AllowedOrigins__0: ${CORS_ALLOWED_ORIGIN:-http://localhost:3000}
+      Cors__AllowedOrigins__1: ${CORS_ALLOWED_ORIGIN_2:-http://localhost:5173}
+    ports:
+      - "3000:8080"
     depends_on:
-      - auth-service
-      - product-service
+      auth-service:
+        condition: service_healthy
+      user-service:
+        condition: service_healthy
+      product-service:
+        condition: service_healthy
+      cart-service:
+        condition: service_healthy
+      order-service:
+        condition: service_healthy
+      payment-service:
+        condition: service_healthy
+      notification-service:
+        condition: service_healthy
+      search-service:
+        condition: service_healthy
+      media-service:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8080/ready"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+    logging: *default-logging
 
   # ── ASP.NET Core Services ──
   auth-service:
     build:
-      context: ./src/Services/AuthService
-      dockerfile: Dockerfile
+      context: .
+      dockerfile: src/Services/AuthService/Dockerfile
+    image: ecommerce/auth-service:local
     container_name: auth-service
-    ports:
-      - "5001:5001"
+    restart: unless-stopped
     environment:
-      - ASPNETCORE_ENVIRONMENT=Development
-      - ASPNETCORE_URLS=http://+:5001
-      - ConnectionStrings__DefaultConnection=Server=sqlserver;Database=${SQL_SERVER_DATABASE};User Id=sa;Password=${SQL_SERVER_SA_PASSWORD};TrustServerCertificate=True;
-      - JWT_SECRET=${JWT_SECRET}
-      - JWT_ISSUER=${JWT_ISSUER}
-      - JWT_AUDIENCE=${JWT_AUDIENCE}
-    labels:
-      prometheus-job: "auth-service"
-      prometheus-port: "5001"
-      prometheus-path: "/metrics"
-    networks:
-      - app-network
-      - ecommerce-net
+      <<: [*jwt-env, *internal-env, *rabbit-env, *redis-env]
+      ASPNETCORE_ENVIRONMENT: ${ASPNETCORE_ENVIRONMENT:-Development}
+      ASPNETCORE_URLS: http://+:8080
+      ConnectionStrings__DefaultConnection: "Server=sqlserver,1433;Database=AuthDb;User Id=sa;Password=${SQL_SERVER_SA_PASSWORD:-Your_password123};TrustServerCertificate=True;Encrypt=False"
+      Messaging__UseOutbox: "true"
+      RateLimiting__AuthPermitLimit: "30"
+    ports:
+      - "127.0.0.1:5001:8080"
     depends_on:
-      - sqlserver
-      - redis
+      sqlserver:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      db-init:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8080/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+    logging: *default-logging
 
   user-service:
-    build: ./src/Services/UserService
+    build:
+      context: .
+      dockerfile: src/Services/UserService/Dockerfile
+    image: ecommerce/user-service:local
     container_name: user-service
-    ports:
-      - "5002:5002"
+    restart: unless-stopped
     environment:
-      - ASPNETCORE_ENVIRONMENT=Development
-      - ConnectionStrings__DefaultConnection=Server=sqlserver;Database=${SQL_SERVER_DATABASE};User Id=sa;Password=${SQL_SERVER_SA_PASSWORD};TrustServerCertificate=True;
-      - ASPNETCORE_URLS=http://+:5002
-      - JWT_SECRET=${JWT_SECRET}
-      - JWT_ISSUER=${JWT_ISSUER}
-      - JWT_AUDIENCE=${JWT_AUDIENCE}
-    labels:
-      prometheus-job: "user-service"
-      prometheus-port: "5002"
-    networks:
-      - app-network
-      - ecommerce-net
+      <<: [*jwt-env, *internal-env, *rabbit-env, *redis-env]
+      ASPNETCORE_ENVIRONMENT: ${ASPNETCORE_ENVIRONMENT:-Development}
+      ASPNETCORE_URLS: http://+:8080
+      ConnectionStrings__DefaultConnection: "Server=sqlserver,1433;Database=UserDb;User Id=sa;Password=${SQL_SERVER_SA_PASSWORD:-Your_password123};TrustServerCertificate=True;Encrypt=False"
+      Messaging__UseOutbox: "true"
+      Services__Auth: http://auth-service:8080/
+    ports:
+      - "127.0.0.1:5002:8080"
     depends_on:
-      - sqlserver
+      sqlserver:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      db-init:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8080/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+    logging: *default-logging
 
   product-service:
-    build: ./src/Services/ProductService
+    build:
+      context: .
+      dockerfile: src/Services/ProductService/Dockerfile
+    image: ecommerce/product-service:local
     container_name: product-service
-    ports:
-      - "5003:5003"
+    restart: unless-stopped
     environment:
-      - ASPNETCORE_ENVIRONMENT=Development
-      - ASPNETCORE_URLS=http://+:5003
-      - ES_URL=${ES_URL}
-    labels:
-      prometheus-job: "product-service"
-      prometheus-port: "5003"
-    networks:
-      - app-network
-      - ecommerce-net
+      <<: [*jwt-env, *internal-env, *rabbit-env, *redis-env]
+      ASPNETCORE_ENVIRONMENT: ${ASPNETCORE_ENVIRONMENT:-Development}
+      ASPNETCORE_URLS: http://+:8080
+      ConnectionStrings__DefaultConnection: "Server=sqlserver,1433;Database=ProductDb;User Id=sa;Password=${SQL_SERVER_SA_PASSWORD:-Your_password123};TrustServerCertificate=True;Encrypt=False"
+      Messaging__UseOutbox: "true"
+    ports:
+      - "127.0.0.1:5003:8080"
     depends_on:
-      - elasticsearch
+      sqlserver:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      db-init:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8080/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+    logging: *default-logging
 
   order-service:
-    build: ./src/Services/OrderService
+    build:
+      context: .
+      dockerfile: src/Services/OrderService/Dockerfile
+    image: ecommerce/order-service:local
     container_name: order-service
-    ports:
-      - "5004:5004"
+    restart: unless-stopped
     environment:
-      - ASPNETCORE_ENVIRONMENT=Development
-      - ASPNETCORE_URLS=http://+:5004
-      - RABBITMQ_URL=${RABBITMQ_URL}
-      - ConnectionStrings__DefaultConnection=Server=sqlserver;Database=${SQL_SERVER_DATABASE};User Id=sa;Password=${SQL_SERVER_SA_PASSWORD};TrustServerCertificate=True;
-      - JWT_SECRET=${JWT_SECRET}
-      - JWT_ISSUER=${JWT_ISSUER}
-      - JWT_AUDIENCE=${JWT_AUDIENCE}
-    labels:
-      prometheus-job: "order-service"
-      prometheus-port: "5004"
-    networks:
-      - app-network
-      - ecommerce-net
+      <<: [*jwt-env, *internal-env, *rabbit-env, *redis-env]
+      ASPNETCORE_ENVIRONMENT: ${ASPNETCORE_ENVIRONMENT:-Development}
+      ASPNETCORE_URLS: http://+:8080
+      ConnectionStrings__DefaultConnection: "Server=sqlserver,1433;Database=OrderDb;User Id=sa;Password=${SQL_SERVER_SA_PASSWORD:-Your_password123};TrustServerCertificate=True;Encrypt=False"
+      Messaging__UseOutbox: "true"
+      Services__ProductBaseUrl: http://product-service:8080
+      Services__CartBaseUrl: http://cart-service:8080
+      Services__UserBaseUrl: http://user-service:8080
+      Services__PaymentBaseUrl: http://payment-service:8080
+    ports:
+      - "127.0.0.1:5004:8080"
     depends_on:
-      - rabbitmq
-      - sqlserver
+      sqlserver:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      db-init:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8080/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+    logging: *default-logging
 
   payment-service:
-    build: ./src/Services/PaymentService
+    build:
+      context: .
+      dockerfile: src/Services/PaymentService/Dockerfile
+    image: ecommerce/payment-service:local
     container_name: payment-service
-    ports:
-      - "5005:5005"
+    restart: unless-stopped
     environment:
-      - ASPNETCORE_ENVIRONMENT=Development
-      - ASPNETCORE_URLS=http://+:5005
-      - STRIPE_SECRET_KEY=${STRIPE_SECRET_KEY}
-      - STRIPE_WEBHOOK_SECRET=${STRIPE_WEBHOOK_SECRET}
-      - ConnectionStrings__DefaultConnection=Server=sqlserver;Database=${SQL_SERVER_DATABASE};User Id=sa;Password=${SQL_SERVER_SA_PASSWORD};TrustServerCertificate=True;
-      - JWT_SECRET=${JWT_SECRET}
-      - JWT_ISSUER=${JWT_ISSUER}
-      - JWT_AUDIENCE=${JWT_AUDIENCE}
-    labels:
-      prometheus-job: "payment-service"
-      prometheus-port: "5005"
-    networks:
-      - app-network
-      - ecommerce-net
+      <<: [*jwt-env, *internal-env, *rabbit-env]
+      ASPNETCORE_ENVIRONMENT: ${ASPNETCORE_ENVIRONMENT:-Development}
+      ASPNETCORE_URLS: http://+:8080
+      ConnectionStrings__DefaultConnection: "Server=sqlserver,1433;Database=PaymentDb;User Id=sa;Password=${SQL_SERVER_SA_PASSWORD:-Your_password123};TrustServerCertificate=True;Encrypt=False"
+      Messaging__UseOutbox: "true"
+      Stripe__SecretKey: ${STRIPE_SECRET_KEY:-}
+      Stripe__WebhookSecret: ${STRIPE_WEBHOOK_SECRET:-}
+    ports:
+      - "127.0.0.1:5005:8080"
     depends_on:
-      - sqlserver
+      sqlserver:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      db-init:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8080/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+    logging: *default-logging
 
-  # ── Node.js Service (Cart) ──
   cart-service:
-    build: ./src/Services/CartService
+    build:
+      context: .
+      dockerfile: src/Services/CartService/Dockerfile
+    image: ecommerce/cart-service:local
     container_name: cart-service
+    restart: unless-stopped
+    environment:
+      <<: [*jwt-env, *internal-env, *rabbit-env, *redis-env]
+      ASPNETCORE_ENVIRONMENT: ${ASPNETCORE_ENVIRONMENT:-Development}
+      ASPNETCORE_URLS: http://+:8080
+      Services__ProductBaseUrl: http://product-service:8080
     ports:
-      - "5006:5006"
-    environment:
-      - NODE_ENV=${NODE_ENV}
-      - PORT=5006
-      - REDIS_URL=${REDIS_URL}
-    labels:
-      prometheus-job: "cart-service"
-      prometheus-port: "5006"
-    networks:
-      - app-network
-      - ecommerce-net
+      - "127.0.0.1:5006:8080"
     depends_on:
-      - redis
-
-  notification-service:
-    build: ./src/Services/NotificationService
-    container_name: notification-service
-    environment:
-      - RABBITMQ_URL=${RABBITMQ_URL}
-      - SMTP_HOST=${SMTP_HOST}
-      - SMTP_PORT=${SMTP_PORT}
-      - SMTP_USER=${SMTP_USER}
-      - SMTP_PASS=${SMTP_PASS}
-    networks:
-      - app-network
-    depends_on:
-      - rabbitmq
+      redis:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8080/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+    logging: *default-logging
 
   search-service:
-    build: ./src/Services/SearchService
+    build:
+      context: .
+      dockerfile: src/Services/SearchService/Dockerfile
+    image: ecommerce/search-service:local
     container_name: search-service
-    ports:
-      - "5007:5007"
+    restart: unless-stopped
     environment:
-      - ASPNETCORE_ENVIRONMENT=Development
-      - ASPNETCORE_URLS=http://+:5007
-      - ES_URL=${ES_URL}
-    labels:
-      prometheus-job: "search-service"
-      prometheus-port: "5007"
-    networks:
-      - app-network
-      - ecommerce-net
+      <<: [*jwt-env, *rabbit-env]
+      ASPNETCORE_ENVIRONMENT: ${ASPNETCORE_ENVIRONMENT:-Development}
+      ASPNETCORE_URLS: http://+:8080
+      Elasticsearch__Url: http://elasticsearch:9200
+      Elasticsearch__ProductsIndex: products
+    ports:
+      - "127.0.0.1:5007:8080"
     depends_on:
-      - elasticsearch
-    volumes:
-      - ./scripts/seed.js:/app/scripts/seed.js
+      elasticsearch:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8080/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+    logging: *default-logging
 
   media-service:
-    build: ./src/Services/MediaService
+    build:
+      context: .
+      dockerfile: src/Services/MediaService/Dockerfile
+    image: ecommerce/media-service:local
     container_name: media-service
-    ports:
-      - "5008:5008"
+    restart: unless-stopped
     environment:
-      - ASPNETCORE_ENVIRONMENT=Development
-      - ASPNETCORE_URLS=http://+:5008
-      - MINIO_ENDPOINT=${MINIO_ENDPOINT}
-      - MINIO_ROOT_USER=${MINIO_ROOT_USER}
-      - MINIO_ROOT_PASSWORD=${MINIO_ROOT_PASSWORD}
-    labels:
-      prometheus-job: "media-service"
-      prometheus-port: "5008"
-    networks:
-      - app-network
-      - ecommerce-net
+      <<: [*jwt-env]
+      ASPNETCORE_ENVIRONMENT: ${ASPNETCORE_ENVIRONMENT:-Development}
+      ASPNETCORE_URLS: http://+:8080
+      Minio__Endpoint: minio:9000
+      Minio__AccessKey: ${MINIO_ROOT_USER:-minioadmin}
+      Minio__SecretKey: ${MINIO_ROOT_PASSWORD:-minioadmin}
+      Minio__UseSsl: "false"
+      Minio__ProductsBucket: products
+      Minio__AvatarsBucket: avatars
+      Minio__BannersBucket: banners
+      Media__MaxUploadBytes: "5242880"
+    ports:
+      - "127.0.0.1:5008:8080"
     depends_on:
-      - minio
+      minio:
+        condition: service_started
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8080/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+    logging: *default-logging
+
+  notification-service:
+    build:
+      context: .
+      dockerfile: src/Services/NotificationService/Dockerfile
+    image: ecommerce/notification-service:local
+    container_name: notification-service
+    restart: unless-stopped
+    environment:
+      <<: [*jwt-env, *rabbit-env]
+      ASPNETCORE_ENVIRONMENT: ${ASPNETCORE_ENVIRONMENT:-Development}
+      ASPNETCORE_URLS: http://+:8080
+      ConnectionStrings__DefaultConnection: "Server=sqlserver,1433;Database=NotificationDb;User Id=sa;Password=${SQL_SERVER_SA_PASSWORD:-Your_password123};TrustServerCertificate=True;Encrypt=False"
+      Messaging__UseOutbox: "true"
+      Smtp__Host: ${SMTP_HOST:-mailhog}
+      Smtp__Port: ${SMTP_PORT:-1025}
+      Smtp__Username: ${SMTP_USER:-}
+      Smtp__Password: ${SMTP_PASS:-}
+      Smtp__From: no-reply@ecommerce.local
+      Smtp__FromName: Ecommerce
+      Smtp__UseSsl: "false"
+      Smtp__OpsRecipient: ops@ecommerce.local
+    depends_on:
+      sqlserver:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      mailhog:
+        condition: service_started
+      db-init:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8080/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+    logging: *default-logging
+
+  # ── One-shot database bootstrap (creates the six per-service databases) ──
+  db-init:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    container_name: db-init
+    restart: "no"
+    environment:
+      MSSQL_SA_PASSWORD: ${SQL_SERVER_SA_PASSWORD:-Your_password123}
+    volumes:
+      - ./scripts/init-databases.sql:/scripts/init-databases.sql:ro
+    depends_on:
+      sqlserver:
+        condition: service_healthy
+    entrypoint: ["/bin/bash", "-c"]
+    command:
+      - |
+        set -e
+        SQLCMD=/opt/mssql-tools18/bin/sqlcmd
+        [ -x "$$SQLCMD" ] || SQLCMD=/opt/mssql-tools/bin/sqlcmd
+        "$$SQLCMD" -S sqlserver -U sa -P "$$MSSQL_SA_PASSWORD" -C -b -i /scripts/init-databases.sql
+    logging: *default-logging
+
+  # ── Tooling profiles (docker compose --profile tools run --rm <name>) ──
+  migrate:
+    image: mcr.microsoft.com/dotnet/sdk:10.0
+    profiles: ["tools"]
+    working_dir: /work
+    depends_on:
+      sqlserver:
+        condition: service_healthy
+      db-init:
+        condition: service_completed_successfully
+    environment:
+      SQL_SERVER_HOST: sqlserver,1433
+      SQL_SERVER_SA_PASSWORD: ${SQL_SERVER_SA_PASSWORD:-Your_password123}
+      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+    volumes:
+      - .:/src:ro
+      - nuget_cache:/root/.nuget/packages
+    command:
+      - bash
+      - -c
+      - |
+        tar -C /src --exclude=.git --exclude=legacy -cf - . | tar -C /work -xf -
+        bash scripts/migrate-databases.sh
+    logging: *default-logging
+
+  seed-db:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    profiles: ["tools"]
+    restart: "no"
+    depends_on:
+      sqlserver:
+        condition: service_healthy
+      db-init:
+        condition: service_completed_successfully
+    environment:
+      MSSQL_SA_PASSWORD: ${SQL_SERVER_SA_PASSWORD:-Your_password123}
+    volumes:
+      - ./scripts/seed.sql:/scripts/seed.sql:ro
+    entrypoint: ["/bin/bash", "-c"]
+    command:
+      - |
+        set -e
+        SQLCMD=/opt/mssql-tools18/bin/sqlcmd
+        [ -x "$$SQLCMD" ] || SQLCMD=/opt/mssql-tools/bin/sqlcmd
+        "$$SQLCMD" -S sqlserver -U sa -P "$$MSSQL_SA_PASSWORD" -C -b -i /scripts/seed.sql
+    logging: *default-logging
 
   # ── Infrastructure ──
   sqlserver:
     image: mcr.microsoft.com/mssql/server:2022-latest
     container_name: sqlserver
+    restart: unless-stopped
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_SA_PASSWORD: ${SQL_SERVER_SA_PASSWORD:-Your_password123}
+      MSSQL_PID: Developer
     ports:
       - "1434:1433"
-    environment:
-      - ACCEPT_EULA=Y
-      - MSSQL_SA_PASSWORD=${SQL_SERVER_SA_PASSWORD}
     volumes:
-      - ./scripts/seed.sql:/scripts/seed.sql
       - sqlserver_data:/var/opt/mssql
-    networks:
-      - app-network
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - if [ -x /opt/mssql-tools18/bin/sqlcmd ]; then /opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P "$$MSSQL_SA_PASSWORD" -C -b -Q 'SELECT 1' >/dev/null 2>&1; else bash -c 'exec 3<>/dev/tcp/127.0.0.1/1433'; fi
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 30s
+    logging: *default-logging
 
   redis:
     image: redis:7-alpine
     container_name: redis
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
     ports:
       - "6379:6379"
     volumes:
       - redis_data:/data
-    networks:
-      - app-network
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    logging: *default-logging
+
+  rabbitmq:
+    image: rabbitmq:3.13-management-alpine
+    container_name: rabbitmq
+    restart: unless-stopped
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-guest}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASS:-guest}
+    ports:
+      - "5672:5672"
+      - "15672:15672"
+    volumes:
+      - rabbitmq_data:/var/lib/rabbitmq
+      - ./monitoring/rabbitmq/enabled_plugins:/etc/rabbitmq/enabled_plugins:ro
+      - ./monitoring/rabbitmq/rabbitmq.conf:/etc/rabbitmq/rabbitmq.conf:ro
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 30s
+    logging: *default-logging
 
   elasticsearch:
     image: docker.elastic.co/elasticsearch/elasticsearch:8.11.1
     container_name: elasticsearch
+    restart: unless-stopped
+    environment:
+      discovery.type: single-node
+      xpack.security.enabled: "false"
+      ES_JAVA_OPTS: ${ES_JAVA_OPTS:--Xms512m -Xmx512m}
     ports:
       - "9200:9200"
-    environment:
-      - discovery.type=single-node
-      - xpack.security.enabled=false
     volumes:
       - es_data:/usr/share/elasticsearch/data
-    networks:
-      - ecommerce-net
-
-  rabbitmq:
-    image: rabbitmq:3-management-alpine
-    container_name: rabbitmq
-    ports:
-      - "5672:5672"
-      - "15672:15672" # Management UI
-    volumes:
-      - rabbitmq_data:/var/lib/rabbitmq
-    networks:
-      - app-network
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS 'http://localhost:9200/_cluster/health?wait_for_status=yellow&timeout=5s' >/dev/null || exit 1"]
+      interval: 15s
+      timeout: 10s
+      retries: 15
+      start_period: 40s
+    logging: *default-logging
 
   minio:
-    image: minio/minio:latest
+    image: minio/minio:RELEASE.2024-10-02T17-50-41Z
     container_name: minio
-    ports:
-      - "9000:9000"     # API Endpoint
-      - "9001:9001"     # Web Console
+    restart: unless-stopped
+    command: server /data --console-address ":9001"
     environment:
-      - MINIO_ROOT_USER=${MINIO_ROOT_USER}
-      - MINIO_ROOT_PASSWORD=${MINIO_ROOT_PASSWORD}
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-minioadmin}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-minioadmin}
+    ports:
+      - "9000:9000"
+      - "9001:9001"
     volumes:
       - minio_data:/data
-    command: server /data --console-address ":9001"
-    networks:
-      - app-network
+    logging: *default-logging
 
+  mailhog:
+    image: mailhog/mailhog:v1.0.1
+    container_name: mailhog
+    restart: unless-stopped
+    ports:
+      - "1025:1025"
+      - "8025:8025"
+    logging: *default-logging
+
+volumes:
+  sqlserver_data:
+  redis_data:
+  rabbitmq_data:
+  es_data:
+  minio_data:
+  nuget_cache:

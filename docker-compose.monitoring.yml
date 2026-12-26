@@ -1,14 +1,24 @@
-# Monitoring stack — Prometheus + Grafana + Loki + Jaeger + Alertmanager
-# Usage: docker compose -f docker-compose.yml -f docker-compose.monitoring.yml up -d
+# Monitoring overlay — Prometheus + Alertmanager + Grafana + Loki/Promtail + Jaeger + exporters.
 #
-# This replaces the original monitoring config and adds:
-#   - Loki (centralized logs) — replaces the phantom "ELK stack" mention
-#   - Jaeger (distributed tracing) — completes the OpenTelemetry story
-#   - Alertmanager (alert routing + notification)
+# Usage (shares the base stack's default network):
+#   docker compose -f docker-compose.yml -f docker-compose.monitoring.yml up -d
+#   make up-monitoring
+#
+# Scraped targets (from monitoring/prometheus/prometheus.yml):
+#   - all 10 services at :8080/metrics
+#   - SQL Server is not scraped directly (no exporter in scope; add sql_exporter later)
+#   - RabbitMQ via rabbitmq_prometheus plugin (enabled by monitoring/rabbitmq/enabled_plugins)
+#   - Redis via redis-exporter, Elasticsearch via elasticsearch-exporter
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
 
 services:
   prometheus:
-    image: prom/prometheus:latest
+    image: prom/prometheus:v2.54.1
     container_name: prometheus
     restart: unless-stopped
     ports:
@@ -16,163 +26,114 @@ services:
     volumes:
       - ./monitoring/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - ./monitoring/prometheus/alert-rules.yml:/etc/prometheus/alert-rules.yml:ro
-      - prometheus-data:/data
+      - prometheus_data:/prometheus
     command:
-      - "--web.enable-lifecycle"
-      - "--storage.tsdb.path=/data"
-      - "--storage.tsdb.retention.time=30d"
       - "--config.file=/etc/prometheus/prometheus.yml"
-    networks:
-      - monitoring
+      - "--storage.tsdb.path=/prometheus"
+      - "--storage.tsdb.retention.time=30d"
+      - "--web.enable-lifecycle"
+    depends_on:
+      - alertmanager
+    logging: *default-logging
 
   alertmanager:
-    image: prom/alertmanager:latest
+    image: prom/alertmanager:v0.27.0
     container_name: alertmanager
     restart: unless-stopped
     ports:
       - "9093:9093"
     volumes:
       - ./monitoring/prometheus/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
-      - alertmanager-data:/data
+      - alertmanager_data:/alertmanager
     command:
       - "--config.file=/etc/alertmanager/alertmanager.yml"
-      - "--storage.path=/data"
-    networks:
-      - monitoring
+      - "--storage.path=/alertmanager"
+    logging: *default-logging
 
   grafana:
-    image: grafana/grafana:latest
+    image: grafana/grafana:11.2.0
     container_name: grafana
     restart: unless-stopped
     ports:
       - "3001:3000"
     environment:
-      - GF_SECURITY_ADMIN_USER=admin
-      - GF_SECURITY_ADMIN_PASSWORD=admin
-      - GF_USERS_ALLOW_SIGN_UP=false
-      - GF_DATASOURCES_PROMETHEUS_URL=http://prometheus:9090
-      - GF_DATASOURCES_LOKI_URL=http://loki:3100
-      - GF_DATASOURCES_JAEGER_URL=http://jaeger-query:16686
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-admin}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
     volumes:
       - ./monitoring/grafana/datasources:/etc/grafana/provisioning/datasources:ro
-      - grafana-data:/var/lib/grafana
+      - ./monitoring/grafana/provisioning/dashboards/dashboards.yaml:/etc/grafana/provisioning/dashboards/dashboards.yaml:ro
+      - ./monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana_data:/var/lib/grafana
     depends_on:
       - prometheus
       - loki
-      - jaeger-query
-    networks:
-      - monitoring
+      - jaeger
+    logging: *default-logging
 
   loki:
-    image: grafana/loki:latest
+    image: grafana/loki:2.9.8
     container_name: loki
     restart: unless-stopped
     ports:
       - "3100:3100"
     volumes:
       - ./monitoring/loki/loki.yml:/etc/loki/loki.yml:ro
-      - loki-data:/tmp/loki
+      - loki_data:/loki
     command:
-      - "--config.file=/etc/loki/loki.yml"
-    networks:
-      - monitoring
+      - "-config.file=/etc/loki/loki.yml"
+    logging: *default-logging
 
   promtail:
-    image: grafana/promtail:latest
+    image: grafana/promtail:2.9.8
     container_name: promtail
     restart: unless-stopped
     volumes:
       - ./monitoring/loki/promtail.yml:/etc/promtail/config.yml:ro
       - /var/run/docker.sock:/var/run/docker.sock:ro
-      - /var/log:/var/log:ro
+      - /var/lib/docker/containers:/var/lib/docker/containers:ro
     command:
-      - "--config.file=/etc/promtail/config.yml"
+      - "-config.file=/etc/promtail/config.yml"
     depends_on:
       - loki
-    networks:
-      - monitoring
+    logging: *default-logging
 
-  jaeger-collector:
-    image: jaegertracing/jaeger-collector:1.55
-    container_name: jaeger-collector
+  jaeger:
+    image: jaegertracing/all-in-one:1.55
+    container_name: jaeger
     restart: unless-stopped
     environment:
-      - SPANSTORAGE_TYPE=badger
-      - BADGER_DIRECTORY=/data
-      - LOG_LEVEL=info
-      - COLLECTOR_OTLP_GRPC_PORT=14250
-      - COLLECTOR_OTLP_HTTP_PORT=14268
+      COLLECTOR_OTLP_ENABLED: "true"
+      LOG_LEVEL: info
     ports:
-      - "14250:14250"
-      - "14268:14268"
-    volumes:
-      - jaeger-data:/data
+      - "16686:16686"   # UI
+      - "4317:4317"     # OTLP gRPC
+      - "4318:4318"     # OTLP HTTP
+    logging: *default-logging
+
+  redis-exporter:
+    image: oliver006/redis_exporter:v1.62.0
+    container_name: redis-exporter
+    restart: unless-stopped
+    environment:
+      REDIS_ADDR: redis://redis:6379
     depends_on:
-      - jaeger-query
-    networks:
-      - monitoring
+      - redis
+    logging: *default-logging
 
-  jaeger-query:
-    image: jaegertracing/jaeger-query:1.55
-    container_name: jaeger-query
+  elasticsearch-exporter:
+    image: prometheuscommunity/elasticsearch-exporter:v1.7.0
+    container_name: elasticsearch-exporter
     restart: unless-stopped
-    environment:
-      - SPANSTORAGE_TYPE=badger
-      - BADGER_DIRECTORY=/data
-      - LOG_LEVEL=info
-      - COLLECTOR_OTLP_HTTP_PORT=14268
-    ports:
-      - "16686:16686"
-      - "16687:16687"
-    volumes:
-      - jaeger-query-data:/data
-    networks:
-      - monitoring
-
-  jaeger-agent:
-    image: jaegertracing/jaeger-agent:1.55
-    container_name: jaeger-agent
-    restart: unless-stopped
-    ports:
-      - "5775:5775/udp"
-      - "6831:6831/udp"
-      - "6832:6832/udp"
-      - "5778:5778"
-    environment:
-      - REPORTER_GRPC_HOST=jaeger-collector
-      - REPORTER_GRPC_PORT=14250
+    command:
+      - "--es.uri=http://elasticsearch:9200"
     depends_on:
-      - jaeger-collector
-    networks:
-      - monitoring
-
-  rabbitmq:
-    image: rabbitmq:3-management
-    container_name: rabbitmq
-    restart: unless-stopped
-    ports:
-      - "5672:5672"
-      - "15672:15672"
-    environment:
-      - RABBITMQ_DEFAULT_USER=guest
-      - RABBITMQ_DEFAULT_PASS=guest
-    volumes:
-      - rabbitmq-data:/var/lib/rabbitmq
-    networks:
-      - monitoring
+      - elasticsearch
+    logging: *default-logging
 
 volumes:
-  prometheus-data:
-  alertmanager-data:
-  grafana-data:
-  loki-data:
-  jaeger-data:
-  jaeger-query-data:
-  rabbitmq-data:
-
-networks:
-  monitoring:
-    driver: bridge
-    ipam:
-      config:
-        - subnet: 10.20.0.0/16
+  prometheus_data:
+  alertmanager_data:
+  grafana_data:
+  loki_data:

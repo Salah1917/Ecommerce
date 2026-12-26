@@ -1,71 +1,102 @@
+# Prometheus scrape + alerting config for the dev Compose stack.
+# Every service exposes prometheus-net metrics at :8080/metrics.
+# Metric names follow prometheus-net defaults:
+#   http_requests_received_total{code,method}, http_request_duration_seconds_bucket,
+#   process_working_set_bytes, process_cpu_seconds_total,
+#   gateway_rate_limit_rejected_total{tier}
+
 global:
   scrape_interval: 15s
   evaluation_interval: 15s
+
 alerting:
   alertmanagers:
     - static_configs:
-        - targets: [alertmanager:9093]
+        - targets: ["alertmanager:9093"]
+
 rule_files:
   - "alert-rules.yml"
-scrape_configs:
-  - job_name: "api-gateway"
-    static_configs:
-      - targets: ["api-gateway:3000"]
-        labels:
-          service: "api-gateway"
-  - job_name: "auth-service"
-    static_configs:
-      - targets: ["auth-service:80"]
-        labels:
-          service: "auth-service"
-  - job_name: "user-service"
-    static_configs:
-      - targets: ["user-service:80"]
-        labels:
-          service: "user-service"
-  - job_name: "product-service"
-    static_configs:
-      - targets: ["product-service:80"]
-        labels:
-          service: "product-service"
-  - job_name: "cart-service"
-    static_configs:
-      - targets: ["cart-service:3000"]
-        labels:
-          service: "cart-service"
-  - job_name: "order-service"
-    static_configs:
-      - targets: ["order-service:80"]
-        labels:
-          service: "order-service"
-  - job_name: "payment-service"
-    static_configs:
-      - targets: ["payment-service:80"]
-        labels:
-          service: "payment-service"
-  - job_name: "search-service"
-    static_configs:
-      - targets: ["search-service:3000"]
-        labels:
-          service: "search-service"
-  - job_name: "media-service"
-    static_configs:
-      - targets: ["media-service:3000"]
-        labels:
-          service: "media-service"
-  - job_name: "notification-service"
-    static_configs:
-      - targets: ["notification-service:9468"]
-        labels:
-          service: "notification-service"
 
-  - job_name: "elasticsearch"
+scrape_configs:
+  - job_name: api-gateway
     static_configs:
-      - targets: ["elasticsearch:9200"]
+      - targets: ["api-gateway:8080"]
         labels:
-          targets: "elasticsearch"
-  - job_name: "prometheus"
+          service: api-gateway
+  - job_name: auth-service
     static_configs:
-      - targets: ["prometheus:9090"]
+      - targets: ["auth-service:8080"]
         labels:
-          targets: "prometheus"
+          service: auth-service
+  - job_name: user-service
+    static_configs:
+      - targets: ["user-service:8080"]
+        labels:
+          service: user-service
+  - job_name: product-service
+    static_configs:
+      - targets: ["product-service:8080"]
+        labels:
+          service: product-service
+  - job_name: order-service
+    static_configs:
+      - targets: ["order-service:8080"]
+        labels:
+          service: order-service
+  - job_name: payment-service
+    static_configs:
+      - targets: ["payment-service:8080"]
+        labels:
+          service: payment-service
+  - job_name: cart-service
+    static_configs:
+      - targets: ["cart-service:8080"]
+        labels:
+          service: cart-service
+  - job_name: search-service
+    static_configs:
+      - targets: ["search-service:8080"]
+        labels:
+          service: search-service
+  - job_name: media-service
+    static_configs:
+      - targets: ["media-service:8080"]
+        labels:
+          service: media-service
+  - job_name: notification-service
+    static_configs:
+      - targets: ["notification-service:8080"]
+        labels:
+          service: notification-service
+
+  # Infrastructure exporters / self-monitoring
+  - job_name: prometheus
+    static_configs:
+      - targets: ["localhost:9090"]
+        labels:
+          service: prometheus
+  - job_name: alertmanager
+    static_configs:
+      - targets: ["alertmanager:9093"]
+        labels:
+          service: alertmanager
+  - job_name: loki
+    static_configs:
+      - targets: ["loki:3100"]
+        labels:
+          service: loki
+  - job_name: rabbitmq
+    static_configs:
+      - targets: ["rabbitmq:15692"]
+        labels:
+          service: rabbitmq
+  - job_name: redis
+    static_configs:
+      - targets: ["redis-exporter:9121"]
+        labels:
+          service: redis
+  - job_name: elasticsearch
+    static_configs:
+      - targets: ["elasticsearch-exporter:9114"]
+        labels:
+          service: elasticsearch

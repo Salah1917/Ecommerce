@@ -1,38 +1,89 @@
+# Prometheus alert rules using the metrics the services actually expose.
+#
+# prometheus-net defaults:
+#   http_requests_received_total{code,method}
+#   http_request_duration_seconds_bucket
+#   process_working_set_bytes, process_cpu_seconds_total
+# Gateway: gateway_rate_limit_rejected_total{tier}
+# RabbitMQ prometheus plugin: rabbitmq_queue_messages_ready{queue}
+# redis_exporter: redis_memory_used_bytes
+
 groups:
-  - name: "ecommerce-alerts"
+  - name: ecommerce-service-alerts
     rules:
-      - alert: "service-down"
-        expr: up == 0
-        for: 30s
+      - alert: ServiceDown
+        expr: up{job!~"prometheus|alertmanager"} == 0
+        for: 1m
         labels:
           severity: critical
         annotations:
-          summary: "Service {{ $labels.service }} is down"
-          description: "Service {{ $labels.service }} is not responding"
+          summary: "{{ $labels.service }} is down"
+          description: "Prometheus cannot scrape {{ $labels.service }} ({{ $labels.instance }}) for more than 1 minute."
 
-  - alert: HighErrorRate
-    expr: sum(rate(http_requests_total{status=~"5.."}[5m])) by (service) / sum(rate(http_requests_total[5m])) by (service) * 100 > 5
-    for: 2m
-    labels:
-      severity: warning
-    annotations:
-      summary: "High error rate on {{ $labels.service }}"
-      description: "High error rate on {{ $labels.service }} ({{ $value }}%)"
+      - alert: HighErrorRate
+        expr: |
+          sum by (service) (rate(http_requests_received_total{code=~"5.."}[5m]))
+          /
+          sum by (service) (rate(http_requests_received_total[5m])) > 0.05
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "High 5xx rate on {{ $labels.service }}"
+          description: "5xx responses exceed 5% of traffic on {{ $labels.service }} (current {{ $value | humanizePercentage }})."
 
-  - alert: HighLatency
-    expr: histogram_quantile(0.95, rate(http_request_duration_seconds_bucket[5m])) by (service) > 0.5
-    for: 2m
-    labels:
-      severity: warning
-    annotations:
-      summary: "High latency on {{ $labels.service }}"
-      description: "High latency on {{ $labels.service }} ({{ $value }}s)"
+      - alert: HighLatency
+        expr: |
+          histogram_quantile(0.95,
+            sum by (le, service) (rate(http_request_duration_seconds_bucket[5m]))
+          ) > 0.5
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "High p95 latency on {{ $labels.service }}"
+          description: "p95 latency is above 0.5s on {{ $labels.service }} (current {{ $value | humanizeDuration }})."
 
-  - alert: QueueDepthHigh
-    expr: rabbitmq_queue_messages > 100
-    for: 2m
-    labels:
-      severity: warning
-    annotations:
-      summary: "Queue depth high on {{ $labels.queue }}"
-      description: "Queue depth high on {{ $labels.queue }} ({{ $value }})"
+      - alert: QueueDepthHigh
+        expr: sum by (queue) (rabbitmq_queue_messages_ready) > 100
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "RabbitMQ queue {{ $labels.queue }} is backing up"
+          description: "Queue {{ $labels.queue }} has more than 100 ready messages for 5 minutes."
+
+      - alert: RedisMemoryHigh
+        expr: redis_memory_used_bytes > 400 * 1024 * 1024
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Redis memory usage is high"
+          description: "Redis is using {{ $value }} bytes (threshold 400 MiB)."
+
+      - alert: GatewayRateLimitSpike
+        expr: sum by (tier) (rate(gateway_rate_limit_rejected_total[5m])) > 10
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Gateway is rate-limiting tier {{ $labels.tier }} heavily"
+          description: "Tier {{ $labels.tier }} is being rejected at more than 10 req/s (current {{ $value | humanize }} req/s)."
+
+  # ── Kubernetes-only alerts (enable once kube-state-metrics / cAdvisor are scraped) ──
+  # The dev Compose stack has no kube-state-metrics or cAdvisor, so these would stay pending/absent.
+  # - alert: PodRestarts
+  #   expr: increase(kube_pod_container_status_restarts_total[15m]) > 3
+  #   for: 5m
+  #   labels:
+  #     severity: warning
+  #   annotations:
+  #     summary: "Pod {{ $labels.namespace }}/{{ $labels.pod }} restarted more than 3 times in 15m"
+  # - alert: ContainerMemoryHigh
+  #   expr: container_memory_working_set_bytes{container!=""} > 512 * 1024 * 1024
+  #   for: 10m
+  #   labels:
+  #     severity: warning
+  #   annotations:
+  #     summary: "Container {{ $labels.container }} is using more than 512MiB"

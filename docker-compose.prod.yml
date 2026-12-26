@@ -1,164 +1,247 @@
+# Production overlay — pair with the base stack:
+#   docker compose -f docker-compose.yml -f docker-compose.prod.yml pull
+#   docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
+#   docker compose -f docker-compose.yml -f docker-compose.prod.yml --profile tools run --rm migrate
+#
+# - Images are pulled from GHCR (ghcr.io/<owner>/ecommerce/<service>:<tag>), not built locally.
+# - Only the gateway is published, on host port 80 -> 8080. All other host ports are reset.
+# - Required secrets have no dev defaults and fail fast if unset in .env / the environment.
+#
+# NOTE: MailHog and the stateful datastores are inherited from the base file. On a real
+# production host, prefer managed SQL Server/Redis/RabbitMQ/Elasticsearch/MinIO and remove
+# MailHog; see DEVOPS/PLAN.md ("Stateful plan" / "Secrets strategy").
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+x-prod-environment: &prod-environment
+  ASPNETCORE_ENVIRONMENT: Production
+  Jwt__Secret: ${JWT_SECRET:?JWT_SECRET must be set}
+  Jwt__Issuer: ${JWT_ISSUER:-ecommerce-auth}
+  Jwt__Audience: ${JWT_AUDIENCE:-ecommerce-api}
+
+x-prod-internal: &prod-internal
+  InternalApi__Key: ${INTERNAL_API_KEY:?INTERNAL_API_KEY must be set}
+
+x-prod-rabbit: &prod-rabbit
+  RabbitMq__Username: ${RABBITMQ_USER:?RABBITMQ_USER must be set}
+  RabbitMq__Password: ${RABBITMQ_PASS:?RABBITMQ_PASS must be set}
 
 services:
-
-  # ── API Gateway ──
+  # ── API Gateway (only published edge) ──
   api-gateway:
-    image: ghcr.io/ibrahimsaad235/ecommerce/api-gateway:latest
-    ports:
-      - "80:3000"
-    restart: always
-    deploy:
-      resources:
-        limits:
-          memory: 256M
-
-  # ── ASP.NET Core Services ──
-  auth-service:
-    ports:
-      - "127.0.0.1:5001:80"   # only localhost access
+    image: ghcr.io/${GHCR_OWNER:-salah1917}/ecommerce/api-gateway:${IMAGE_TAG:-latest}
+    build: !reset null
+    ports: !override ["80:8080"]
     environment:
-      - ASPNETCORE_URLS=http://+:80
+      <<: *prod-environment
+      Cors__AllowedOrigins__0: ${CORS_ALLOWED_ORIGIN:?CORS_ALLOWED_ORIGIN must be set}
+      Cors__AllowedOrigins__1: ${CORS_ALLOWED_ORIGIN_2:-}
     restart: always
     deploy:
       resources:
         limits:
           memory: 256M
+    logging: *default-logging
+
+  # ── ASP.NET Core services (no published host ports) ──
+  auth-service:
+    image: ghcr.io/${GHCR_OWNER:-salah1917}/ecommerce/auth-service:${IMAGE_TAG:-latest}
+    build: !reset null
+    ports: !reset []
+    environment:
+      <<: [*prod-environment, *prod-internal, *prod-rabbit]
+    restart: always
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+    logging: *default-logging
 
   user-service:
-    ports:
-      - "127.0.0.1:5002:80"   # only localhost access
+    image: ghcr.io/${GHCR_OWNER:-salah1917}/ecommerce/user-service:${IMAGE_TAG:-latest}
+    build: !reset null
+    ports: !reset []
     environment:
-      - ASPNETCORE_URLS=http://+:80
+      <<: [*prod-environment, *prod-internal, *prod-rabbit]
     restart: always
     deploy:
       resources:
         limits:
           memory: 256M
+    logging: *default-logging
 
   product-service:
-    ports:
-      - "127.0.0.1:5003:80"   # only localhost access
+    image: ghcr.io/${GHCR_OWNER:-salah1917}/ecommerce/product-service:${IMAGE_TAG:-latest}
+    build: !reset null
+    ports: !reset []
     environment:
-      - ASPNETCORE_URLS=http://+:80
+      <<: [*prod-environment, *prod-internal, *prod-rabbit]
     restart: always
     deploy:
       resources:
         limits:
           memory: 256M
+    logging: *default-logging
 
   order-service:
-    ports:
-      - "127.0.0.1:5004:80"   # only localhost access
+    image: ghcr.io/${GHCR_OWNER:-salah1917}/ecommerce/order-service:${IMAGE_TAG:-latest}
+    build: !reset null
+    ports: !reset []
     environment:
-      - ASPNETCORE_URLS=http://+:80
+      <<: [*prod-environment, *prod-internal, *prod-rabbit]
     restart: always
     deploy:
       resources:
         limits:
           memory: 256M
+    logging: *default-logging
 
   payment-service:
-    ports:
-      - "127.0.0.1:5005:80"   # only localhost access
+    image: ghcr.io/${GHCR_OWNER:-salah1917}/ecommerce/payment-service:${IMAGE_TAG:-latest}
+    build: !reset null
+    ports: !reset []
     environment:
-      - ASPNETCORE_URLS=http://+:80
+      <<: [*prod-environment, *prod-internal, *prod-rabbit]
+      Stripe__SecretKey: ${STRIPE_SECRET_KEY:-}
+      Stripe__WebhookSecret: ${STRIPE_WEBHOOK_SECRET:-}
     restart: always
     deploy:
       resources:
         limits:
           memory: 256M
+    logging: *default-logging
 
-  # ── Node.js Services ──
   cart-service:
-    ports:
-      - "127.0.0.1:5006:3000"  # map host port 5006 to container port 3000
+    image: ghcr.io/${GHCR_OWNER:-salah1917}/ecommerce/cart-service:${IMAGE_TAG:-latest}
+    build: !reset null
+    ports: !reset []
     environment:
-      - PORT=3000              # align with API Gateway target
+      <<: [*prod-environment, *prod-internal, *prod-rabbit]
     restart: always
     deploy:
       resources:
         limits:
           memory: 256M
-
-  notification-service:
-    # background worker, no ports needed
-    restart: always
-    deploy:
-      resources:
-        limits:
-          memory: 256M
+    logging: *default-logging
 
   search-service:
-    ports:
-      - "127.0.0.1:5007:3000"  # map host port 5007 to container port 3000
+    image: ghcr.io/${GHCR_OWNER:-salah1917}/ecommerce/search-service:${IMAGE_TAG:-latest}
+    build: !reset null
+    ports: !reset []
     environment:
-      - PORT=3000              # align with API Gateway target
+      <<: [*prod-environment, *prod-rabbit]
     restart: always
     deploy:
       resources:
         limits:
           memory: 256M
+    logging: *default-logging
 
   media-service:
-    ports:
-      - "127.0.0.1:5008:3000"  # map host port 5008 to container port 3000
+    image: ghcr.io/${GHCR_OWNER:-salah1917}/ecommerce/media-service:${IMAGE_TAG:-latest}
+    build: !reset null
+    ports: !reset []
     environment:
-      - PORT=3000              # align with API Gateway target
+      <<: *prod-environment
+      Minio__AccessKey: ${MINIO_ROOT_USER:?MINIO_ROOT_USER must be set}
+      Minio__SecretKey: ${MINIO_ROOT_PASSWORD:?MINIO_ROOT_PASSWORD must be set}
     restart: always
     deploy:
       resources:
         limits:
           memory: 256M
+    logging: *default-logging
 
-  # ── Infrastructure ──
+  notification-service:
+    image: ghcr.io/${GHCR_OWNER:-salah1917}/ecommerce/notification-service:${IMAGE_TAG:-latest}
+    build: !reset null
+    ports: !reset []
+    environment:
+      <<: [*prod-environment, *prod-rabbit]
+      Smtp__Host: ${SMTP_HOST:?SMTP_HOST must be set}
+      Smtp__Port: ${SMTP_PORT:-587}
+      Smtp__Username: ${SMTP_USER:-}
+      Smtp__Password: ${SMTP_PASS:-}
+      Smtp__UseSsl: ${SMTP_USE_SSL:-true}
+    restart: always
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+    logging: *default-logging
+
+  # ── Infrastructure (no published host ports; services reach them on the Compose network) ──
   sqlserver:
+    ports: !reset []
+    environment:
+      MSSQL_SA_PASSWORD: ${SQL_SERVER_SA_PASSWORD:?SQL_SERVER_SA_PASSWORD must be set}
+      MSSQL_PID: ${MSSQL_PID:-Standard}
     restart: always
     deploy:
       resources:
         limits:
           memory: 2G
+    logging: *default-logging
 
   redis:
+    ports: !reset []
     restart: always
     deploy:
       resources:
         limits:
           memory: 256M
+    logging: *default-logging
+
+  rabbitmq:
+    ports: !reset []
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:?RABBITMQ_USER must be set}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASS:?RABBITMQ_PASS must be set}
+    restart: always
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+    logging: *default-logging
 
   elasticsearch:
+    ports: !reset []
     environment:
-      - ES_JAVA_OPTS=-Xms1g -Xmx1g
+      ES_JAVA_OPTS: ${ES_JAVA_OPTS:--Xms1g -Xmx1g}
     restart: always
     deploy:
       resources:
         limits:
           memory: 2G
-
-  rabbitmq:
-    restart: always
-    deploy:
-      resources:
-        limits:
-          memory: 512M
+    logging: *default-logging
 
   minio:
+    ports: !reset []
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:?MINIO_ROOT_USER must be set}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?MINIO_ROOT_PASSWORD must be set}
     restart: always
     deploy:
       resources:
         limits:
           memory: 512M
+    logging: *default-logging
 
-  # ── Monitoring (requires docker-compose.monitoring.yml) ──
-  prometheus:
+  # Dev-only convenience inherited from base; no ports and minimal footprint.
+  # Remove in a real production deployment (use real SMTP in notification-service).
+  mailhog:
+    ports: !reset []
     restart: always
     deploy:
       resources:
         limits:
-          memory: 512M
+          memory: 128M
+    logging: *default-logging
 
-  grafana:
-    restart: always
-    deploy:
-      resources:
-        limits:
-          memory: 256M
+  db-init:
+    restart: "no"
+    logging: *default-logging

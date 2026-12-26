@@ -1,12 +1,16 @@
-# Alertmanager configuration — routes alerts to the right channel
+# Alertmanager config for local/dev.
+# Email alerts are delivered to MailHog (SMTP mailhog:1025, no TLS, web UI :8025)
+# so nothing leaves the machine.
+#
+# Production: replace the receiver with real SMTP credentials injected via
+# `alertmanager --config.file` from a mounted secret, or use Slack/PagerDuty
+# webhooks stored in a Kubernetes Secret. Never commit real tokens here.
+
 global:
   resolve_timeout: 5m
 
-templates:
-  - "/etc/alertmanager/templates/*.tmpl"
-
 route:
-  group_by: ["alertname", "severity", "job"]
+  group_by: ["alertname", "severity", "service"]
   group_wait: 10s
   group_interval: 5m
   repeat_interval: 1h
@@ -15,27 +19,17 @@ route:
 receivers:
   - name: "default"
     email_configs:
-      - to: "devops@example.com"
+      - to: "ops@ecommerce.local"
+        from: "alertmanager@ecommerce.local"
+        smarthost: "mailhog:1025"
+        require_tls: false
         send_resolved: true
-        html: true
         headers:
-          Subject: "[{{ .Status | upper }}] {{ .GroupLabels.alertname }}"
-
-  - name: "pagerduty"
-    pagerduty_configs:
-      - service_key: ${{ secrets.PAGERDUTY_SERVICE_KEY }}
-        severity: critical
-
-  - name: "slack"
-    slack_configs:
-      - api_url: ${{ secrets.SLACK_WEBHOOK_URL }}
-        channel: "#devops-alerts"
-        title: "{{ .GroupLabels.alertname }}"
-        text: "{{ range .Alerts }}{{ .Annotations.summary }}{{ end }}"
+          Subject: "[{{ .Status | upper }}] {{ .GroupLabels.alertname }} ({{ .GroupLabels.service }})"
 
 inhibit_rules:
-  - source_match:
-      severity: "critical"
-    target_match:
-      severity: "warning"
-    equal: ["alertname", "instance"]
+  - source_matchers:
+      - severity="critical"
+    target_matchers:
+      - severity="warning"
+    equal: ["service"]

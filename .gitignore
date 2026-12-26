@@ -7,7 +7,7 @@ obj/
 *.log
 .vs/
 
-# Node
+# Node (legacy node-services only)
 node_modules/
 npm-debug.log*
 yarn-debug.log*
@@ -19,9 +19,10 @@ yarn-error.log*
 *.swp
 *.swo
 
-# Environment
+# Environment / local secrets
 .env
-.env.local
+.env.*
+!.env.example
 *.secret
 
 # Docker
@@ -39,7 +40,15 @@ out/
 # Terraform
 *.tfstate
 *.tfstate.*
+*.tfplan
+*.tfvars
+*.tfvars.json
 .terraform/
+crash.log
+# Keep .terraform.lock.hcl committed for reproducible provider versions.
+
+# Ansible
+*.retry
 
 # Planning docs and generated previews
 ecommerce-plan.md
